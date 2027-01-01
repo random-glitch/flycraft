@@ -14,7 +14,7 @@ pathfinder: the brain picks what to go for, when to bite and when to run.
 | Whole brain on the FPGA, 2.3x real time | Done, in `fly-brain-fpga` |
 | Tests of which real circuits could drive a player | Done, results below |
 | Software copy of the brain in Go | Done, matches the card's reference runs spike for spike |
-| Minecraft player in Go | In progress: walking, jumping, climbing and swimming match the game's rules; joining a server is next |
+| Minecraft player in Go | In progress: walking, jumping, climbing and swimming match the game's rules; every block has its real shape; joining a server is next |
 | Live link between the card and the game | After that |
 | Survive, climb the tool ladder, learn from damage | After that |
 | Let one brain grow links and another grow links and neurons, then compare | Planned |
@@ -114,6 +114,7 @@ points to a packed copy of the FlyWire data.
 |---|---|
 | `brain/` | The engine, its tests and test data |
 | `body/` | The Minecraft player, starting with how it moves |
+| `world/` | The blocks around the player: shape, grip and water |
 | `docs/` | Engine and movement rules, and wiring test results |
 | `probes/` | Python scripts behind the wiring tests |
 | `tools/` | Makes the test data |
@@ -143,5 +144,7 @@ So the software copy is borderline for live play on a fast desktop CPU. The card
 - Wiring: [FlyWire](https://flywire.ai), [Dorkenwald et al. 2024](https://www.nature.com/articles/s41586-024-07558-y)
 - Cell types: [Schlegel et al. 2024](https://www.nature.com/articles/s41586-024-07686-5)
 - Learning: adapted from [neuroplasticfly](https://github.com/AllMites/neuroplasticfly) (MIT)
+- Minecraft protocol: [go-mc](https://github.com/Tnze/go-mc) (MIT)
+- Block shapes: [minecraft-data](https://github.com/PrismarineJS/minecraft-data) (MIT)
 
 Code here is MIT. FlyWire data is CC BY-NC 4.0, and is not included.
