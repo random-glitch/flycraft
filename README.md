@@ -14,7 +14,7 @@ pathfinder: the brain picks what to go for, when to bite and when to run.
 | Whole brain on the FPGA, 2.3x real time | Done, in `fly-brain-fpga` |
 | Tests of which real circuits could drive a player | Done, results below |
 | Software copy of the brain in Go | Done, matches the card's reference runs spike for spike |
-| Minecraft player in Go | Next |
+| Minecraft player in Go | In progress: walking, jumping, climbing and swimming match the game's rules; joining a server is next |
 | Live link between the card and the game | After that |
 | Survive, climb the tool ladder, learn from damage | After that |
 | Let one brain grow links and another grow links and neurons, then compare | Planned |
@@ -113,7 +113,8 @@ points to a packed copy of the FlyWire data.
 | Path | Contents |
 |---|---|
 | `brain/` | The engine, its tests and test data |
-| `docs/` | Engine rules and wiring test results |
+| `body/` | The Minecraft player, starting with how it moves |
+| `docs/` | Engine and movement rules, and wiring test results |
 | `probes/` | Python scripts behind the wiring tests |
 | `tools/` | Makes the test data |
 | `go.sh` | Optional: runs Go on another machine over ssh |
