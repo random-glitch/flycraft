@@ -139,16 +139,50 @@ func cellLayoutFixture(t *testing.T) (*record.Recording, *namesFile) {
 		Type: "tick", OK: true, Tick: 1, Counts: counts, CellIDs: ids,
 		TickSpikes: 12345, StepsDone: 500,
 	}
-	raw, err := json.Marshal(response)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recording := &record.Recording{Header: header, Ticks: []record.Tick{{
-		Input: flyclient.Tick{Strengths: []float64{0, 25}, Steps: 500}, Response: raw,
-		Extras: map[string]any{
-			"health": 100.0, "position": []float64{1, 2, 3}, "fixture note": "made-up",
+	extras := []map[string]any{
+		{
+			"health": 100.0, "hunger": 20.0, "food": 20.0,
+			"keys":     map[string]any{"forward": true, "jump": false},
+			"position": []float64{1, 2, 3},
+			"pre_tick": map[string]any{
+				"position": map[string]any{"x": 4.0, "y": 5.0, "z": 6.0},
+				"health":   98.0, "hunger": 17.0, "food": 17.0, "yaw": 90.0,
+				"fixture nested": "<b>made-up pre-tick text</b>",
+			},
+			"fixture note": "made-up",
 		},
-	}}}
+		{
+			"health": 90.0, "hunger": 19.0, "food": 19.0,
+			"keys": []string{"forward"}, "position": []float64{7, 8, 9},
+			"pre_tick": map[string]any{
+				"position": []float64{10, 11, 12}, "food": 12.0,
+				"health": "wrong <i>health</i>", "yaw": "wrong <i>yaw</i>",
+				"unknown": "<script>not markup</script>",
+			},
+		},
+		{
+			"health": 80.0, "hunger": 18.0, "food": 18.0,
+			"keys": map[string]any{"jump": true}, "position": []float64{13, 14, 15},
+			"fixture note": "no pre-tick",
+		},
+		{
+			"health": 70.0, "hunger": 17.0, "food": 17.0,
+			"keys": map[string]any{"sprint": true}, "position": []float64{16, 17, 18},
+			"pre_tick": "wrong <b>pre_tick</b>",
+		},
+	}
+	ticks := make([]record.Tick, 0, len(extras))
+	for index, tickExtras := range extras {
+		response.Tick = uint64(index + 1)
+		raw, err := json.Marshal(response)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ticks = append(ticks, record.Tick{
+			Input: flyclient.Tick{Strengths: []float64{0, 25}, Steps: 500}, Response: raw, Extras: tickExtras,
+		})
+	}
+	recording := &record.Recording{Header: header, Ticks: ticks}
 	names := &namesFile{
 		Inputs:  []string{"fixture input A", "fixture input B"},
 		Readout: readout,

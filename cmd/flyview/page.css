@@ -45,7 +45,7 @@ h1, h2, h3, p { margin-top: 0; }
 h1 { margin-bottom: 3px; font-size: clamp(23px, 2.5vw, 30px); font-weight: 550; letter-spacing: -.03em; }
 h2 { margin-bottom: 0; font-size: 16px; font-weight: 550; letter-spacing: -.02em; }
 h3 { margin-bottom: 6px; font-size: 11px; font-weight: 600; }
-.summary, .recording-status, .panel-note, .axis-note, .keyboard-note { color: var(--muted); }
+.summary, .recording-status, .panel-note, .axis-note, .keyboard-note, .pre-tick-note { color: var(--muted); }
 .summary { margin-bottom: 0; font-size: 12px; }
 .recording-status { max-width: 440px; margin-bottom: 2px; text-align: right; font-size: 11px; }
 .warnings {
@@ -86,7 +86,7 @@ h3 { margin-bottom: 6px; font-size: 11px; font-weight: 600; }
 .senses-panel { grid-area: senses; }
 .activity-panel { grid-area: activity; padding: 8px 10px; }
 .game-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.stat, .keys-card, .position-card, .extra-card {
+.stat, .keys-card, .position-card, .pre-tick-card, .extra-card {
   padding: 7px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -94,7 +94,7 @@ h3 { margin-bottom: 6px; font-size: 11px; font-weight: 600; }
 }
 .stat span, .label { display: block; color: var(--muted); font-size: 10px; }
 .stat strong { display: block; margin-top: 2px; font-size: 17px; font-weight: 500; }
-.keys-card, .position-card, .extra-card { margin-top: 7px; }
+.keys-card, .position-card, .pre-tick-card, .extra-card { margin-top: 7px; }
 .keys-value { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; color: var(--text); font: 11px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .key-label { display: inline-block; padding: 2px 5px; border: 1px solid #40505c; border-radius: 4px; background: #141a20; font-size: 10px; }
 .position-heading { display: flex; justify-content: space-between; align-items: start; gap: 7px; }
@@ -104,6 +104,11 @@ h3 { margin-bottom: 6px; font-size: 11px; font-weight: 600; }
 #trail { background: #12181d; }
 #trail-cursor { pointer-events: none; }
 .axis-note { margin: 4px 0 0; font-size: 9px; }
+.pre-tick-note { margin: 0 0 6px; font-size: 10px; overflow-wrap: anywhere; }
+.pre-tick-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; margin: 0; }
+.pre-tick-field { min-width: 0; }
+.pre-tick-field dt { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.pre-tick-field dd { margin: 1px 0 0; color: var(--text); font: 10px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .extra-card dl { margin: 0; }
 .extra-card dt { margin-top: 5px; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .extra-card dd { margin: 1px 0 0; color: var(--text); font: 10px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

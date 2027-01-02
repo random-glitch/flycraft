@@ -159,6 +159,61 @@
     return lines;
   }
 
+  function isObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function finiteNumber(value) {
+    return typeof value === 'number' && Number.isFinite(value);
+  }
+
+  function owns(object, key) {
+    return Object.prototype.hasOwnProperty.call(object, key);
+  }
+
+  function positionFromValue(value) {
+    if (Array.isArray(value) && value.length >= 3 && finiteNumber(value[0]) && finiteNumber(value[1]) && finiteNumber(value[2])) {
+      return { x: value[0], y: value[1], z: value[2] };
+    }
+    if (isObject(value) && finiteNumber(value.x) && finiteNumber(value.y) && finiteNumber(value.z)) {
+      return { x: value.x, y: value.y, z: value.z };
+    }
+    return null;
+  }
+
+  function preTickState(value) {
+    if (!isObject(value)) return null;
+    const state = { position: null, health: null, hunger: null, yaw: null, generic: [] };
+    const recognized = Object.create(null);
+    if (owns(value, 'position')) {
+      const position = positionFromValue(value.position);
+      if (position) {
+        state.position = position;
+        recognized.position = true;
+      }
+    }
+    if (owns(value, 'health') && finiteNumber(value.health)) {
+      state.health = value.health;
+      recognized.health = true;
+    }
+    if (owns(value, 'hunger') && finiteNumber(value.hunger)) {
+      state.hunger = value.hunger;
+      recognized.hunger = true;
+    }
+    if (owns(value, 'food') && finiteNumber(value.food)) {
+      recognized.food = true;
+      if (!recognized.hunger) state.hunger = value.food;
+    }
+    if (owns(value, 'yaw') && finiteNumber(value.yaw)) {
+      state.yaw = value.yaw;
+      recognized.yaw = true;
+    }
+    Object.keys(value).forEach(function (key) {
+      if (!recognized[key]) state.generic.push({ key: 'pre_tick.' + key, value: value[key] });
+    });
+    return state;
+  }
+
   return {
     tickDurations: tickDurations,
     makeTimeIndex: makeTimeIndex,
@@ -170,6 +225,8 @@
     trailScale: trailScale,
     trailPoint: trailPoint,
     logActivityLevel: logActivityLevel,
-    activityGridlines: activityGridlines
+    activityGridlines: activityGridlines,
+    positionFromValue: positionFromValue,
+    preTickState: preTickState
   };
 }));

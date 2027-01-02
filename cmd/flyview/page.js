@@ -181,13 +181,7 @@
   setText(byId('activity-summary'), 'whole-brain spikes per tick · log scale · peak ' + formatNumber(activityPeak));
 
   function positionFromValue(value) {
-    if (Array.isArray(value) && value.length >= 3 && finiteNumber(value[0]) && finiteNumber(value[1]) && finiteNumber(value[2])) {
-      return { x: value[0], y: value[1], z: value[2] };
-    }
-    if (value !== null && typeof value === 'object' && !Array.isArray(value) && finiteNumber(value.x) && finiteNumber(value.y) && finiteNumber(value.z)) {
-      return { x: value.x, y: value.y, z: value.z };
-    }
-    return null;
+    return logic.positionFromValue(value);
   }
 
   function positionFromExtras(extras) {
@@ -423,10 +417,35 @@
     setText(container, formatKeys(value));
   }
 
+  function renderPreTick(state) {
+    const card = byId('pre-tick-card');
+    const list = byId('pre-tick-list');
+    list.replaceChildren();
+    card.hidden = state === null;
+    if (state === null) return;
+    const add = function (key, label, value) {
+      const row = make('div', 'pre-tick-field');
+      row.setAttribute('data-field', key);
+      const description = make('dd', '', value);
+      description.id = 'pre-tick-' + key + '-value';
+      row.appendChild(make('dt', '', label));
+      row.appendChild(description);
+      list.appendChild(row);
+    };
+    if (state.position) {
+      add('position', 'Position', 'x ' + formatNumber(state.position.x) + ' · y ' + formatNumber(state.position.y) + ' · z ' + formatNumber(state.position.z));
+    }
+    if (state.health !== null) add('health', 'Health', formatNumber(state.health));
+    if (state.hunger !== null) add('hunger', 'Hunger', formatNumber(state.hunger));
+    if (state.yaw !== null) add('yaw', 'Sensory yaw', formatNumber(state.yaw));
+  }
+
   function renderGame() {
     const extras = current >= 0 && ticks[current] ? ticks[current].extras : null;
     const hasExtras = extras && Object.keys(extras).length > 0;
+    const preTick = extras && owns(extras, 'pre_tick') ? logic.preTickState(extras.pre_tick) : null;
     byId('game-panel').hidden = !hasAnyExtras;
+    renderPreTick(preTick);
     if (!hasExtras) {
       byId('health-card').hidden = true;
       byId('hunger-card').hidden = true;
@@ -449,6 +468,13 @@
     const list = byId('extra-list');
     list.replaceChildren();
     Object.keys(extras).forEach(function (key) {
+      if (key === 'pre_tick' && preTick) {
+        preTick.generic.forEach(function (entry) {
+          list.appendChild(make('dt', '', entry.key));
+          list.appendChild(make('dd', '', formatExtra(entry.value)));
+        });
+        return;
+      }
       if (recognizedExtra(key, extras[key])) return;
       list.appendChild(make('dt', '', key));
       list.appendChild(make('dd', '', formatExtra(extras[key])));
