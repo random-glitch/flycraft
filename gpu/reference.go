@@ -24,6 +24,13 @@ type Stats struct {
 	VSat   uint64
 }
 
+type LearnParams struct {
+	KDep    int64
+	Lam     int64
+	Lesion  bool
+	Shuffle bool
+}
+
 type StepResult struct {
 	Step  uint32
 	Fired []uint32
@@ -105,6 +112,110 @@ func (r *Reference) Counts() []uint32 {
 	return append([]uint32(nil), r.counts...)
 }
 
+func (r *Reference) Weights() []int64 {
+	weights := make([]int64, len(r.graph.Plastic))
+	for i, link := range r.graph.Plastic {
+		weights[i] = link.Weight
+	}
+	return weights
+}
+
+func (r *Reference) Learn(params LearnParams) error {
+	if err := validateLearnParams(params); err != nil {
+		return err
+	}
+	if !r.graph.HasPlastic() {
+		return fmt.Errorf("learning requires a plastic graph")
+	}
+	if r.failed != nil {
+		return r.failed
+	}
+	var dans int64
+	for _, id := range r.graph.DAN {
+		dans += int64(r.counts[id])
+	}
+	next := make([]int64, len(r.graph.Plastic))
+	for i, link := range r.graph.Plastic {
+		w := link.Weight
+		w0 := link.InitialWeight
+		if dans > 0 && link.Approach {
+			product, err := checkedMulNonnegative(int64(r.counts[link.Memory]), dans)
+			if err == nil {
+				product, err = checkedMulNonnegative(product, w0)
+			}
+			if err == nil {
+				product, err = checkedMulNonnegative(product, params.KDep)
+			}
+			var depression int64
+			if err == nil {
+				depression, err = roundLearnProduct(product, 30)
+			}
+			if err != nil {
+				return fmt.Errorf("plastic link %d depression overflow: %w", i, err)
+			}
+			w -= depression
+		}
+		minimum := round(w0*6554, 16)
+		if w < minimum {
+			w = minimum
+		}
+		if w > w0 {
+			w = w0
+		}
+		product, err := checkedMulNonnegative(w0-w, params.Lam)
+		if err != nil {
+			return fmt.Errorf("plastic link %d recovery overflow: %w", i, err)
+		}
+		recovery, err := roundLearnProduct(product, 16)
+		if err != nil {
+			return fmt.Errorf("plastic link %d recovery overflow: %w", i, err)
+		}
+		if recovery > math.MaxInt64-w {
+			return fmt.Errorf("plastic link %d recovery overflows int64", i)
+		}
+		w += recovery
+		if w < 0 || w > math.MaxInt32 {
+			return fmt.Errorf("plastic link %d learned weight is outside int32", i)
+		}
+		next[i] = w
+	}
+	for i, weight := range next {
+		r.graph.Plastic[i].Weight = weight
+	}
+	return nil
+}
+
+func validateLearnParams(params LearnParams) error {
+	if params.Lesion || params.Shuffle {
+		return fmt.Errorf("unsupported learning mode: lesion=%t shuffle=%t", params.Lesion, params.Shuffle)
+	}
+	if params.KDep < 0 || params.Lam < 0 {
+		return fmt.Errorf("negative learning parameter")
+	}
+	return nil
+}
+
+func checkedMulNonnegative(a, b int64) (int64, error) {
+	if a < 0 || b < 0 {
+		return 0, fmt.Errorf("negative multiplicand")
+	}
+	if a != 0 && b > math.MaxInt64/a {
+		return 0, fmt.Errorf("int64 multiplication overflow")
+	}
+	return a * b, nil
+}
+
+func roundLearnProduct(x int64, shift int) (int64, error) {
+	if x < 0 || shift <= 0 || shift >= 63 {
+		return 0, fmt.Errorf("invalid learning rounding")
+	}
+	half := int64(1) << uint(shift-1)
+	if x > math.MaxInt64-half {
+		return 0, fmt.Errorf("int64 rounding overflow")
+	}
+	return (x + half) >> uint(shift), nil
+}
+
 func (r *Reference) Step(seed uint32) (StepResult, error) {
 	if r.failed != nil {
 		return StepResult{}, r.failed
@@ -127,8 +238,31 @@ func (r *Reference) Step(seed uint32) (StepResult, error) {
 		}
 		for j := r.graph.CSR[source]; j < r.graph.CSR[source+1]; j++ {
 			link := r.graph.Links[j]
-			r.acc[link.Target] += int64(link.Weight) << 8
+			delta, err := arrivalDelta(int64(link.Weight), 8, false)
+			if err != nil {
+				r.failed = fmt.Errorf("ordinary link %d: %w", j, err)
+				return StepResult{}, r.failed
+			}
+			if err := checkedAddArrival(&r.acc[link.Target], delta); err != nil {
+				r.failed = fmt.Errorf("ordinary link %d: %w", j, err)
+				return StepResult{}, r.failed
+			}
 			r.touched[link.Target] = true
+		}
+		if r.graph.HasPlastic() {
+			for j := r.graph.PlasticStart[source]; j < r.graph.PlasticEnd[source]; j++ {
+				link := r.graph.Plastic[j]
+				delta, err := arrivalDelta(link.Weight, 0, link.Negative)
+				if err != nil {
+					r.failed = fmt.Errorf("plastic link %d: %w", j, err)
+					return StepResult{}, r.failed
+				}
+				if err := checkedAddArrival(&r.acc[link.Target], delta); err != nil {
+					r.failed = fmt.Errorf("plastic link %d: %w", j, err)
+					return StepResult{}, r.failed
+				}
+				r.touched[link.Target] = true
+			}
 		}
 	}
 	for i, touched := range r.touched {

@@ -16,6 +16,7 @@ typedef long long i64;
 #define DEC 64238LL
 #define HASH_INIT 0xCBF29CE484222325ULL
 #define HASH_K 0x9E3779B97F4A7C15ULL
+#define I64_MAX 0x7FFFFFFFFFFFFFFFLL
 
 static void fail(const char* message) {
   std::fprintf(stderr, "%s\n", message);
@@ -40,6 +41,21 @@ __device__ static inline i64 roundShift(i64 x, int shift) {
   return (x + (1LL << (shift - 1))) >> shift;
 }
 
+__device__ static inline bool mulNonNegative(i64 a, i64 b, i64* out) {
+  if (a < 0 || b < 0) return false;
+  if (a != 0 && b > I64_MAX / a) return false;
+  *out = a * b;
+  return true;
+}
+
+__device__ static inline bool roundNonNegative(i64 x, int shift, i64* out) {
+  if (x < 0 || shift <= 0 || shift >= 63) return false;
+  i64 half = 1LL << (shift - 1);
+  if (x > I64_MAX - half) return false;
+  *out = (x + half) >> shift;
+  return true;
+}
+
 __global__ void arriveKernel(u32 count, const u32* sources, const u32* csr,
                              const u32* targets, const int32_t* weights, i64* acc) {
   u32 i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -47,6 +63,18 @@ __global__ void arriveKernel(u32 count, const u32* sources, const u32* csr,
   u32 source = sources[i];
   for (u32 j = csr[source]; j < csr[source + 1]; j++) {
     i64 delta = (i64)weights[j] * 256LL;
+    atomicAdd((unsigned long long*)&acc[targets[j]], (unsigned long long)delta);
+  }
+}
+
+__global__ void arrivePlasticKernel(u32 count, const u32* sources, const u32* plasticStart, const u32* plasticEnd,
+                                    const u32* targets, const i64* weights, const u32* flags, i64* acc) {
+  u32 i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= count) return;
+  u32 source = sources[i];
+  for (u32 j = plasticStart[source]; j < plasticEnd[source]; j++) {
+    i64 delta = weights[j];
+    if (flags[j] & 1u) delta = -delta;
     atomicAdd((unsigned long long*)&acc[targets[j]], (unsigned long long)delta);
   }
 }
@@ -113,15 +141,64 @@ __global__ void hashKernel(const u32* fireBlocks, u64* hash, u32 blocks, u32 ste
   *hash = h;
 }
 
+__global__ void learnKernel(u32 count, const u32* memories, const u32* flags,
+                            const i64* initial, i64* weights, const u32* dan,
+                            const u32* counts, i64 kDep, i64 lam, u32* error) {
+  u32 i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= count) return;
+  i64 dans = 0;
+  for (u32 k = 0; k < 12; k++) dans += (i64)counts[dan[k]];
+  i64 w = weights[i];
+  i64 w0 = initial[i];
+  if (dans > 0 && (flags[i] & 2u)) {
+    i64 product = 0;
+    i64 depression = 0;
+    if (!mulNonNegative((i64)counts[memories[i]], dans, &product) ||
+        !mulNonNegative(product, w0, &product) ||
+        !mulNonNegative(product, kDep, &product) ||
+        !roundNonNegative(product, 30, &depression)) {
+      atomicOr(error, 1u);
+      return;
+    }
+    w -= depression;
+  }
+  i64 minimum = (w0 * 6554LL + (1LL << 15)) >> 16;
+  if (w < minimum) w = minimum;
+  if (w > w0) w = w0;
+  i64 product = 0;
+  i64 recovery = 0;
+  if (!mulNonNegative(w0 - w, lam, &product) ||
+      !roundNonNegative(product, 16, &recovery) || recovery > I64_MAX - w) {
+    atomicOr(error, 1u);
+    return;
+  }
+  w += recovery;
+  if (w < 0 || w > 0x7FFFFFFFLL) {
+    atomicOr(error, 1u);
+    return;
+  }
+  weights[i] = w;
+}
+
 struct HostGraph {
   u32 n;
   u32 e;
   u32 capacity;
+  u32 plasticCount;
   std::vector<u32> csr;
   std::vector<u32> targets;
   std::vector<int32_t> weights;
   std::vector<u32> rates;
   std::vector<unsigned char> groups;
+  std::vector<u32> plasticStart;
+  std::vector<u32> plasticEnd;
+  std::vector<u32> plasticTargets;
+  std::vector<u32> plasticMemories;
+  std::vector<u32> plasticShuffled;
+  std::vector<u32> plasticFlags;
+  std::vector<i64> plasticInitial;
+  std::vector<i64> plasticWeights;
+  std::vector<u32> dan;
 };
 
 template<class T> static void get(FILE* f, T& value) {
@@ -151,16 +228,31 @@ static u32 parseU32(const char* text) {
   return (u32)value;
 }
 
+static i64 parseNonNegative(const char* text) {
+  char* end = nullptr;
+  unsigned long long value = std::strtoull(text, &end, 10);
+  if (end == text || *end != '\0' || value > (unsigned long long)I64_MAX) fail("invalid learning parameter");
+  return (i64)value;
+}
+
 static HostGraph readGraph(const char* path) {
   FILE* f = std::fopen(path, "rb");
   if (!f) fail("cannot open graph input");
   HostGraph g;
   char magic[4];
-  if (std::fread(magic, 1, 4, f) != 4 || magic[0] != 'G' || magic[1] != 'P' || magic[2] != 'U' || magic[3] != '1') fail("bad graph magic");
+  if (std::fread(magic, 1, 4, f) != 4) fail("short graph input");
+  bool plasticMode = false;
+  if (magic[0] == 'G' && magic[1] == 'P' && magic[2] == 'U' && magic[3] == '2') {
+    plasticMode = true;
+  } else if (magic[0] != 'G' || magic[1] != 'P' || magic[2] != 'U' || magic[3] != '1') {
+    fail("bad graph magic");
+  }
   get(f, g.n);
   get(f, g.e);
   get(f, g.capacity);
-  if (g.n == 0 || g.capacity == 0) fail("invalid graph dimensions");
+  g.plasticCount = 0;
+  if (plasticMode) get(f, g.plasticCount);
+  if (g.n == 0 || g.capacity == 0 || (plasticMode && g.plasticCount == 0)) fail("invalid graph dimensions");
   g.rates.resize(32);
   getArray(f, g.rates);
   g.csr.resize((size_t)g.n + 1);
@@ -173,6 +265,26 @@ static HostGraph readGraph(const char* path) {
   }
   g.groups.resize(g.n);
   getArray(f, g.groups);
+  if (plasticMode) {
+    g.plasticStart.resize(g.n);
+    getArray(f, g.plasticStart);
+    g.plasticEnd.resize(g.n);
+    getArray(f, g.plasticEnd);
+    g.plasticTargets.resize(g.plasticCount);
+    getArray(f, g.plasticTargets);
+    g.plasticMemories.resize(g.plasticCount);
+    getArray(f, g.plasticMemories);
+    g.plasticShuffled.resize(g.plasticCount);
+    getArray(f, g.plasticShuffled);
+    g.plasticFlags.resize(g.plasticCount);
+    getArray(f, g.plasticFlags);
+    g.plasticInitial.resize(g.plasticCount);
+    getArray(f, g.plasticInitial);
+    g.plasticWeights.resize(g.plasticCount);
+    getArray(f, g.plasticWeights);
+    g.dan.resize(12);
+    getArray(f, g.dan);
+  }
   if (std::fgetc(f) != EOF) fail("trailing graph input");
   std::fclose(f);
   if (g.csr[0] != 0) fail("invalid CSR start");
@@ -185,6 +297,19 @@ static HostGraph readGraph(const char* path) {
   }
   for (u32 i = 0; i < g.n; i++) {
     if (g.groups[i] >= 32) fail("group out of range");
+  }
+  if (plasticMode) {
+    for (u32 i = 0; i < g.n; i++) {
+      if (g.plasticStart[i] > g.plasticEnd[i] || g.plasticEnd[i] > g.plasticCount) fail("plastic row out of range");
+    }
+    for (u32 i = 0; i < g.plasticCount; i++) {
+      if (g.plasticTargets[i] >= g.n || g.plasticMemories[i] >= g.n || g.plasticShuffled[i] >= g.n) fail("plastic neuron out of range");
+      if ((g.plasticFlags[i] & ~3u) != 0) fail("invalid plastic flags");
+      if (g.plasticInitial[i] < 0 || g.plasticInitial[i] > 0x7FFFFFFFLL || g.plasticWeights[i] < 0 || g.plasticWeights[i] > 0x7FFFFFFFLL) fail("plastic weight out of range");
+    }
+    for (u32 i = 0; i < 12; i++) {
+      if (g.dan[i] >= g.n) fail("DAN neuron out of range");
+    }
   }
   return g;
 }
@@ -202,7 +327,7 @@ template<class T> static void deviceUpload(T* destination, const std::vector<T>&
 }
 
 int main(int argc, char** argv) {
-  if (argc != 6) fail("usage: engine graph result seed steps capacity");
+  if (argc < 2) fail("usage: engine graph result seed steps capacity [checkpoint kdep lam]");
   int deviceCount = 0;
   cudaError_t deviceError = cudaGetDeviceCount(&deviceCount);
   if (deviceError == cudaErrorNoDevice || (deviceError == cudaSuccess && deviceCount == 0)) {
@@ -215,10 +340,21 @@ int main(int argc, char** argv) {
   std::printf("GPU %s\n", properties.name);
   std::fflush(stdout);
   HostGraph graph = readGraph(argv[1]);
+  bool plasticMode = graph.plasticCount != 0;
+  if ((!plasticMode && argc != 6) || (plasticMode && argc != 9)) fail("wrong engine argument count");
   u32 seed = parseU32(argv[3]);
   u32 steps = parseU32(argv[4]);
   u32 capacity = parseU32(argv[5]);
   if (capacity != graph.capacity) fail("queue capacity mismatch");
+  u32 checkpoint = 0;
+  i64 kDep = 0;
+  i64 lam = 0;
+  if (plasticMode) {
+    checkpoint = parseU32(argv[6]);
+    kDep = parseNonNegative(argv[7]);
+    lam = parseNonNegative(argv[8]);
+    if (checkpoint == 0 || steps == 0 || steps % checkpoint != 0) fail("invalid plastic schedule");
+  }
   u32 n = graph.n;
   u32 blocks = (n + 15) / 16;
   u32 sourceCapacity = capacity < n ? capacity : n;
@@ -227,6 +363,14 @@ int main(int argc, char** argv) {
   int32_t* weights = deviceAlloc<int32_t>(graph.e);
   u32* rates = deviceAlloc<u32>(32);
   unsigned char* groups = deviceAlloc<unsigned char>(n);
+  u32* plasticStart = deviceAlloc<u32>(graph.plasticStart.size());
+  u32* plasticEnd = deviceAlloc<u32>(graph.plasticEnd.size());
+  u32* plasticTargets = deviceAlloc<u32>(graph.plasticTargets.size());
+  u32* plasticMemories = deviceAlloc<u32>(graph.plasticMemories.size());
+  u32* plasticFlags = deviceAlloc<u32>(graph.plasticFlags.size());
+  i64* plasticInitial = deviceAlloc<i64>(graph.plasticInitial.size());
+  i64* plasticWeights = deviceAlloc<i64>(graph.plasticWeights.size());
+  u32* dan = deviceAlloc<u32>(graph.dan.size());
   i64* v = deviceAlloc<i64>(n);
   i64* g = deviceAlloc<i64>(n);
   i64* acc = deviceAlloc<i64>(n);
@@ -236,26 +380,44 @@ int main(int argc, char** argv) {
   u32* sources = deviceAlloc<u32>(sourceCapacity);
   u64* stats = deviceAlloc<u64>(3);
   u64* hash = deviceAlloc<u64>(1);
+  u32* learningError = deviceAlloc<u32>(1);
   deviceUpload(csr, graph.csr);
   deviceUpload(targets, graph.targets);
   deviceUpload(weights, graph.weights);
   deviceUpload(rates, graph.rates);
   deviceUpload(groups, graph.groups);
+  deviceUpload(plasticStart, graph.plasticStart);
+  deviceUpload(plasticEnd, graph.plasticEnd);
+  deviceUpload(plasticTargets, graph.plasticTargets);
+  deviceUpload(plasticMemories, graph.plasticMemories);
+  deviceUpload(plasticFlags, graph.plasticFlags);
+  deviceUpload(plasticInitial, graph.plasticInitial);
+  deviceUpload(plasticWeights, graph.plasticWeights);
+  deviceUpload(dan, graph.dan);
   u64 initialHash = HASH_INIT;
   CK(cudaMemcpy(hash, &initialHash, sizeof(initialHash), cudaMemcpyHostToDevice));
   std::vector<u32> delay[D];
   std::vector<u32> hostFire(blocks);
   std::vector<u32> hostCounts(n);
+  std::vector<i64> hostPlasticWeights = graph.plasticWeights;
   u64 hostStats[3];
   u64 hostHash = HASH_INIT;
   FILE* output = std::fopen(argv[2], "wb");
   if (!output) fail("cannot open result output");
   char resultMagic[4] = {'G', 'P', 'R', '1'};
+  if (plasticMode) {
+    resultMagic[3] = '2';
+  }
   if (std::fwrite(resultMagic, 1, 4, output) != 4) fail("short result header");
   put(output, n);
   put(output, steps);
   u32 reserved = 0;
   put(output, reserved);
+  if (plasticMode) {
+    put(output, graph.plasticCount);
+    put(output, checkpoint);
+    putArray(output, hostPlasticWeights);
+  }
   for (u32 step = 0; step < steps; step++) {
     int slot = step % D;
     std::vector<u32> arriving;
@@ -265,6 +427,10 @@ int main(int argc, char** argv) {
       CK(cudaMemcpy(sources, arriving.data(), arriving.size() * sizeof(u32), cudaMemcpyHostToDevice));
       arriveKernel<<<(arriving.size() + 255) / 256, 256>>>(arriving.size(), sources, csr, targets, weights, acc);
       CK(cudaGetLastError());
+      if (plasticMode) {
+        arrivePlasticKernel<<<(arriving.size() + 255) / 256, 256>>>(arriving.size(), sources, plasticStart, plasticEnd, plasticTargets, plasticWeights, plasticFlags, acc);
+        CK(cudaGetLastError());
+      }
     }
     CK(cudaMemset(fireBlocks, 0, blocks * sizeof(u32)));
     updateKernel<<<(n + 255) / 256, 256>>>(n, step, seed, v, g, r, counts, acc, groups, rates, fireBlocks, stats);
@@ -296,6 +462,18 @@ int main(int argc, char** argv) {
     put(output, hostStats[2]);
     putArray(output, fired);
     delay[slot] = fired;
+    if (plasticMode && (step + 1) % checkpoint == 0) {
+      learnKernel<<<(graph.plasticCount + 255) / 256, 256>>>(graph.plasticCount, plasticMemories, plasticFlags, plasticInitial, plasticWeights, dan, counts, kDep, lam, learningError);
+      CK(cudaGetLastError());
+      CK(cudaDeviceSynchronize());
+      u32 hostError = 0;
+      CK(cudaMemcpy(&hostError, learningError, sizeof(hostError), cudaMemcpyDeviceToHost));
+      if (hostError != 0) fail("plastic learning overflow or weight range error");
+      CK(cudaMemcpy(hostPlasticWeights.data(), plasticWeights, hostPlasticWeights.size() * sizeof(i64), cudaMemcpyDeviceToHost));
+      u32 index = (step + 1) / checkpoint - 1;
+      put(output, index);
+      putArray(output, hostPlasticWeights);
+    }
   }
   CK(cudaMemcpy(hostCounts.data(), counts, n * sizeof(u32), cudaMemcpyDeviceToHost));
   CK(cudaMemcpy(hostStats, stats, sizeof(hostStats), cudaMemcpyDeviceToHost));

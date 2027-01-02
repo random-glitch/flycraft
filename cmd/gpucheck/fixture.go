@@ -16,9 +16,16 @@ type smallFixture struct {
 	stimRaw      []byte
 	stimHiRaw    []byte
 	danRaw       []byte
+	pptrRaw      []byte
+	pmetaRaw     []byte
+	pw0Raw       []byte
 	csr          []uint32
 	links        []gpu.Link
 	plasticLinks int
+	plasticStart []uint32
+	plasticEnd   []uint32
+	plastic      []gpu.PlasticLink
+	dan          []uint32
 }
 
 func readSmallFixture(dir string) (*smallFixture, error) {
@@ -46,25 +53,22 @@ func readSmallFixture(dir string) (*smallFixture, error) {
 	if f.stimHiRaw, err = read("stim_rows_hi.bin", false); err != nil {
 		return nil, err
 	}
-	pptrRaw, err := read("pptr.bin", true)
-	if err != nil {
+	if f.pptrRaw, err = read("pptr.bin", true); err != nil {
 		return nil, err
 	}
-	pmetaRaw, err := read("pmeta.bin", true)
-	if err != nil {
+	if f.pmetaRaw, err = read("pmeta.bin", true); err != nil {
 		return nil, err
 	}
-	pw0Raw, err := read("pw0.bin", true)
-	if err != nil {
+	if f.pw0Raw, err = read("pw0.bin", true); err != nil {
 		return nil, err
 	}
 	if f.danRaw, err = read("dan.bin", true); err != nil {
 		return nil, err
 	}
-	if len(f.csrRaw) == 0 || len(f.csrRaw)%4 != 0 || len(pptrRaw) != len(f.csrRaw) {
+	if len(f.csrRaw) == 0 || len(f.csrRaw)%4 != 0 || len(f.pptrRaw) != len(f.csrRaw) {
 		return nil, fmt.Errorf("invalid CSR or plastic pointer size")
 	}
-	if len(f.ddrRaw)%64 != 0 || len(pmetaRaw)%8 != 0 || len(pw0Raw) != len(pmetaRaw)/2 || len(f.danRaw) != 48 {
+	if len(f.ddrRaw)%64 != 0 || len(f.pmetaRaw)%8 != 0 || len(f.pw0Raw) != len(f.pmetaRaw)/2 || len(f.danRaw) != 48 {
 		return nil, fmt.Errorf("invalid fixture table size")
 	}
 	f.n = len(f.csrRaw) / 4
@@ -104,29 +108,46 @@ func readSmallFixture(dir string) (*smallFixture, error) {
 		}
 	}
 	f.csr[f.n] = uint32(len(f.links))
-	plasticCount := len(pmetaRaw) / 8
+	plasticCount := len(f.pmetaRaw) / 8
+	f.plasticStart = make([]uint32, f.n)
+	f.plasticEnd = make([]uint32, f.n)
 	for i := 0; i < f.n; i++ {
-		ptr := binary.LittleEndian.Uint32(pptrRaw[i*4:])
+		ptr := binary.LittleEndian.Uint32(f.pptrRaw[i*4:])
 		base := uint64(ptr & 0x7FFF)
 		count := uint64(ptr >> 15)
 		if base+count > uint64(plasticCount) {
 			return nil, fmt.Errorf("fixture plastic row out of range")
 		}
+		f.plasticStart[i] = uint32(base)
+		f.plasticEnd[i] = uint32(base + count)
 	}
+	f.plastic = make([]gpu.PlasticLink, 0, plasticCount)
 	for i := 0; i < plasticCount; i++ {
-		meta := binary.LittleEndian.Uint64(pmetaRaw[i*8:])
+		meta := binary.LittleEndian.Uint64(f.pmetaRaw[i*8:])
 		for _, id := range []uint64{meta & 0x3FFFF, (meta >> 18) & 0x3FFFF, (meta >> 36) & 0x3FFFF} {
 			if id >= uint64(f.n) {
 				return nil, fmt.Errorf("fixture plastic neuron out of range")
 			}
 		}
-		if binary.LittleEndian.Uint32(pw0Raw[i*4:]) > 0x7FFFFFFF {
+		w0 := binary.LittleEndian.Uint32(f.pw0Raw[i*4:])
+		if w0 > 0x7FFFFFFF {
 			return nil, fmt.Errorf("fixture plastic weight out of range")
 		}
+		f.plastic = append(f.plastic, gpu.PlasticLink{
+			Target:        uint32(meta & 0x3FFFF),
+			Memory:        uint32((meta >> 18) & 0x3FFFF),
+			Shuffled:      uint32((meta >> 36) & 0x3FFFF),
+			InitialWeight: int64(w0),
+			Weight:        int64(w0),
+			Negative:      meta&(uint64(1)<<54) != 0,
+			Approach:      meta&(uint64(1)<<55) != 0,
+		})
 	}
 	f.plasticLinks = plasticCount
+	f.dan = make([]uint32, 12)
 	for i := 0; i < 12; i++ {
-		if uint64(binary.LittleEndian.Uint32(f.danRaw[i*4:])) >= uint64(f.n) {
+		f.dan[i] = binary.LittleEndian.Uint32(f.danRaw[i*4:])
+		if uint64(f.dan[i]) >= uint64(f.n) {
 			return nil, fmt.Errorf("fixture punishment neuron out of range")
 		}
 	}
@@ -145,7 +166,7 @@ func readSmallFixture(dir string) (*smallFixture, error) {
 	return f, nil
 }
 
-func (f *smallFixture) ordinaryGraph(catalogue [][]uint32, rates [gpu.Groups]uint32) (*gpu.Graph, error) {
+func (f *smallFixture) catalogueGroups(catalogue [][]uint32, rates [gpu.Groups]uint32) ([]uint8, error) {
 	if len(catalogue) != gpu.Groups || len(catalogue[0]) != 0 || rates[0] != 0 {
 		return nil, fmt.Errorf("input group zero must be empty with rate zero")
 	}
@@ -161,7 +182,26 @@ func (f *smallFixture) ordinaryGraph(catalogue [][]uint32, rates [gpu.Groups]uin
 			used[id] = true
 		}
 	}
-	return gpu.NewGraph(f.n, f.csr, f.links, groupsFromCatalogue(f.n, catalogue), rates)
+	return groupsFromCatalogue(f.n, catalogue), nil
+}
+
+func (f *smallFixture) ordinaryGraph(catalogue [][]uint32, rates [gpu.Groups]uint32) (*gpu.Graph, error) {
+	groups, err := f.catalogueGroups(catalogue, rates)
+	if err != nil {
+		return nil, err
+	}
+	return gpu.NewGraph(f.n, f.csr, f.links, groups, rates)
+}
+
+func (f *smallFixture) plasticGraph(catalogue [][]uint32, rates [gpu.Groups]uint32) (*gpu.Graph, error) {
+	groups, err := f.catalogueGroups(catalogue, rates)
+	if err != nil {
+		return nil, err
+	}
+	if len(f.plastic) == 0 || len(f.plasticStart) != f.n || len(f.plasticEnd) != f.n {
+		return nil, fmt.Errorf("fixture has no complete plastic table")
+	}
+	return gpu.NewPlasticGraph(f.n, f.csr, f.links, f.plasticStart, f.plasticEnd, f.plastic, f.dan, groups, rates)
 }
 
 func (f *smallFixture) writeOrdinaryView(dir string) error {

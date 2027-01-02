@@ -14,12 +14,19 @@ const fixedSeed = uint32(1)
 
 func main() {
 	steps := flag.Int("steps", 360, "number of steps per comparison")
+	plastic := flag.Bool("plastic", false, "run the tracked full-plastic fixture")
 	flag.Parse()
 	if *steps <= 0 {
 		fmt.Fprintln(os.Stderr, "steps must be positive")
 		os.Exit(2)
 	}
-	if err := run(*steps); err != nil {
+	var err error
+	if *plastic {
+		err = runPlastic(*steps)
+	} else {
+		err = run(*steps)
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "FAIL: %v\n", err)
 		os.Exit(1)
 	}

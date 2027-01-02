@@ -1,7 +1,9 @@
 package gpu
 
 import (
+	"math"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -190,6 +192,102 @@ func TestExactEighteenStepArrival(t *testing.T) {
 	}
 }
 
+func TestOrdinaryStepOverflowFailsClosed(t *testing.T) {
+	g, err := NewGraph(2, []uint32{0, 1, 1}, []Link{{Target: 1, Weight: 1}}, []uint8{0, 0}, [Groups]uint32{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewReference(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.acc[1] = math.MaxInt64 - 100
+	r.delay[0] = []uint32{0}
+	if _, err := r.Step(1); err == nil || !strings.Contains(err.Error(), "overflow") {
+		t.Fatalf("ordinary arrival overflow error = %v", err)
+	}
+}
+
+func TestArrivalDeltaScalingAndOverflow(t *testing.T) {
+	tests := []struct {
+		name     string
+		weight   int64
+		shift    uint
+		negative bool
+		want     int64
+		wantErr  bool
+	}{
+		{name: "ordinary positive", weight: 1, shift: 8, want: 256},
+		{name: "ordinary negative", weight: -1, shift: 8, want: -256},
+		{name: "plastic positive", weight: 3, shift: 0, want: 3},
+		{name: "plastic negative", weight: 3, shift: 0, negative: true, want: -3},
+		{name: "ordinary positive boundary", weight: math.MaxInt64 >> 8, shift: 8, want: (math.MaxInt64 >> 8) << 8},
+		{name: "ordinary negative boundary", weight: math.MinInt64 >> 8, shift: 8, want: math.MinInt64},
+		{name: "ordinary positive overflow", weight: (math.MaxInt64 >> 8) + 1, shift: 8, wantErr: true},
+		{name: "ordinary negative overflow", weight: (math.MinInt64 >> 8) - 1, shift: 8, wantErr: true},
+		{name: "plastic sign minimum", weight: math.MinInt64, shift: 0, negative: true, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := arrivalDelta(tc.weight, tc.shift, tc.negative)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("arrivalDelta(%d, %d, %t) = %d, want error", tc.weight, tc.shift, tc.negative, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("arrivalDelta(%d, %d, %t) = %d, want %d", tc.weight, tc.shift, tc.negative, got, tc.want)
+			}
+		})
+	}
+	if got := arrivalMagnitude(-256); got != 256 {
+		t.Fatalf("negative magnitude = %d, want 256", got)
+	}
+	if got := arrivalMagnitude(math.MinInt64); got != uint64(math.MaxInt64)+1 {
+		t.Fatalf("minimum magnitude = %d, want %d", got, uint64(math.MaxInt64)+1)
+	}
+}
+
+func TestCheckedAddArrivalBoundary(t *testing.T) {
+	tests := []struct {
+		name    string
+		acc     int64
+		delta   int64
+		want    int64
+		wantErr bool
+	}{
+		{name: "positive boundary", acc: math.MaxInt64 - 256, delta: 256, want: math.MaxInt64},
+		{name: "positive overflow", acc: math.MaxInt64 - 255, delta: 256, wantErr: true},
+		{name: "negative boundary", acc: math.MinInt64 + 256, delta: -256, want: math.MinInt64},
+		{name: "negative overflow", acc: math.MinInt64 + 255, delta: -256, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			acc := tc.acc
+			err := checkedAddArrival(&acc, tc.delta)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("checkedAddArrival(%d, %d) succeeded", tc.acc, tc.delta)
+				}
+				if acc != tc.acc {
+					t.Fatalf("failed addition changed accumulator to %d", acc)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if acc != tc.want {
+				t.Fatalf("checkedAddArrival(%d, %d) = %d, want %d", tc.acc, tc.delta, acc, tc.want)
+			}
+		})
+	}
+}
+
 func TestHashBlocksAndOrder(t *testing.T) {
 	g := emptyTestGraph(t, 17)
 	for i := range g.Groups {
@@ -244,9 +342,9 @@ func TestMalformedGraphsAndPlastic(t *testing.T) {
 		})
 	}
 	plastic := valid.Clone()
-	plastic.PlasticLinks = 1
+	plastic.Plastic = []PlasticLink{{Target: 0, Memory: 0, Shuffled: 0, InitialWeight: 1, Weight: 1}}
 	if _, err := NewReference(plastic); err == nil {
-		t.Fatal("plastic links were accepted")
+		t.Fatal("incomplete plastic metadata was accepted")
 	}
 	if _, err := NewReference(nil); err == nil {
 		t.Fatal("nil graph was accepted")

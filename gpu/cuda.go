@@ -27,6 +27,12 @@ type Final struct {
 	Stats  Stats
 }
 
+type PlasticFinal struct {
+	Final
+	InitialWeights    []int64
+	CheckpointWeights [][]int64
+}
+
 type CUDA struct {
 	dir  string
 	exe  string
@@ -86,6 +92,9 @@ func (c *CUDA) Run(g *Graph, seed uint32, steps int, queueCapacity int, yield fu
 	}
 	if err := g.Validate(); err != nil {
 		return Final{}, err
+	}
+	if g.HasPlastic() {
+		return Final{}, fmt.Errorf("ordinary CUDA run received plastic links")
 	}
 	if steps < 0 || uint64(steps) > uint64(^uint32(0)) {
 		return Final{}, fmt.Errorf("invalid step count %d", steps)
@@ -183,6 +192,99 @@ func writeGraphFile(path string, g *Graph, queueCapacity int) (err error) {
 	return nil
 }
 
+func writePlasticGraphFile(path string, g *Graph, queueCapacity int) (err error) {
+	if !g.HasPlastic() || uint64(len(g.Plastic)) > uint64(^uint32(0)) {
+		return fmt.Errorf("invalid plastic graph dimensions")
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := f.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
+	w := bufio.NewWriter(f)
+	write := func(value any) error {
+		return binary.Write(w, binary.LittleEndian, value)
+	}
+	if err := write([4]byte{'G', 'P', 'U', '2'}); err != nil {
+		return err
+	}
+	for _, value := range []uint32{uint32(g.N), uint32(len(g.Links)), uint32(queueCapacity), uint32(len(g.Plastic))} {
+		if err := write(value); err != nil {
+			return err
+		}
+	}
+	for _, values := range [][]uint32{g.Rates[:], g.CSR} {
+		if err := write(values); err != nil {
+			return err
+		}
+	}
+	for _, link := range g.Links {
+		if err := write(link.Target); err != nil {
+			return err
+		}
+		if err := write(link.Weight); err != nil {
+			return err
+		}
+	}
+	if err := write(g.Groups); err != nil {
+		return err
+	}
+	if err := write(g.PlasticStart); err != nil {
+		return err
+	}
+	if err := write(g.PlasticEnd); err != nil {
+		return err
+	}
+	for _, link := range g.Plastic {
+		if err := write(link.Target); err != nil {
+			return err
+		}
+	}
+	for _, link := range g.Plastic {
+		if err := write(link.Memory); err != nil {
+			return err
+		}
+	}
+	for _, link := range g.Plastic {
+		if err := write(link.Shuffled); err != nil {
+			return err
+		}
+	}
+	for _, link := range g.Plastic {
+		var flags uint32
+		if link.Negative {
+			flags |= 1
+		}
+		if link.Approach {
+			flags |= 2
+		}
+		if err := write(flags); err != nil {
+			return err
+		}
+	}
+	for _, link := range g.Plastic {
+		if err := write(link.InitialWeight); err != nil {
+			return err
+		}
+	}
+	for _, link := range g.Plastic {
+		if err := write(link.Weight); err != nil {
+			return err
+		}
+	}
+	if err := write(g.DAN); err != nil {
+		return err
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	return nil
+}
+
 func readResultFile(path string, n, steps int, yield func(StepResult) error) (Final, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -256,6 +358,162 @@ func readResultFile(path string, n, steps int, yield func(StepResult) error) (Fi
 		return Final{}, err
 	}
 	return final, nil
+}
+
+func (c *CUDA) RunPlastic(g *Graph, seed uint32, steps int, queueCapacity int, checkpoint int, params LearnParams, yield func(StepResult) error) (PlasticFinal, error) {
+	if c == nil || c.dir == "" || c.exe == "" {
+		return PlasticFinal{}, fmt.Errorf("CUDA engine is closed")
+	}
+	if err := g.Validate(); err != nil {
+		return PlasticFinal{}, err
+	}
+	if !g.HasPlastic() {
+		return PlasticFinal{}, fmt.Errorf("plastic CUDA run requires plastic links")
+	}
+	if err := validateLearnParams(params); err != nil {
+		return PlasticFinal{}, err
+	}
+	if steps <= 0 || uint64(steps) > uint64(^uint32(0)) || checkpoint <= 0 || steps%checkpoint != 0 {
+		return PlasticFinal{}, fmt.Errorf("invalid plastic step or checkpoint schedule")
+	}
+	if queueCapacity <= 0 || uint64(queueCapacity) > uint64(^uint32(0)) {
+		return PlasticFinal{}, fmt.Errorf("invalid queue capacity %d", queueCapacity)
+	}
+	graphPath := filepath.Join(c.dir, "plastic-graph.bin")
+	resultPath := filepath.Join(c.dir, "plastic-result.bin")
+	if err := writePlasticGraphFile(graphPath, g, queueCapacity); err != nil {
+		return PlasticFinal{}, fmt.Errorf("write plastic CUDA graph: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.exe,
+		graphPath, resultPath,
+		strconv.FormatUint(uint64(seed), 10),
+		strconv.Itoa(steps), strconv.Itoa(queueCapacity), strconv.Itoa(checkpoint),
+		strconv.FormatInt(params.KDep, 10), strconv.FormatInt(params.Lam, 10))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if runErr := cmd.Run(); runErr != nil {
+		if ctx.Err() != nil {
+			return PlasticFinal{}, fmt.Errorf("CUDA plastic helper timeout")
+		}
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 2 {
+			return PlasticFinal{}, fmt.Errorf("%w: %s", ErrCUDUnavailable, sanitizeOutput(stderr.String(), c.dir))
+		}
+		message := sanitizeOutput(stderr.String(), c.dir)
+		if message == "" {
+			message = runErr.Error()
+		}
+		return PlasticFinal{}, fmt.Errorf("CUDA plastic helper failed: %s", message)
+	}
+	name := strings.TrimSpace(stdout.String())
+	if !strings.HasPrefix(name, "GPU ") || len(name) == len("GPU ") {
+		return PlasticFinal{}, fmt.Errorf("CUDA helper returned no GPU name")
+	}
+	c.name = strings.TrimPrefix(name, "GPU ")
+	final, err := readPlasticResultFile(resultPath, g.N, steps, len(g.Plastic), checkpoint, yield)
+	if err != nil {
+		return PlasticFinal{}, fmt.Errorf("read plastic CUDA result: %w", err)
+	}
+	return final, nil
+}
+
+func readPlasticResultFile(path string, n, steps, plasticCount, checkpoint int, yield func(StepResult) error) (PlasticFinal, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return PlasticFinal{}, err
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	var magic [4]byte
+	if err := binary.Read(r, binary.LittleEndian, &magic); err != nil {
+		return PlasticFinal{}, err
+	}
+	if magic != [4]byte{'G', 'P', 'R', '2'} {
+		return PlasticFinal{}, fmt.Errorf("bad plastic result magic")
+	}
+	var gotN, gotSteps, reserved, gotPlastic, gotCheckpoint uint32
+	for _, value := range []*uint32{&gotN, &gotSteps, &reserved, &gotPlastic, &gotCheckpoint} {
+		if err := binary.Read(r, binary.LittleEndian, value); err != nil {
+			return PlasticFinal{}, err
+		}
+	}
+	if int(gotN) != n || int(gotSteps) != steps || reserved != 0 || int(gotPlastic) != plasticCount || int(gotCheckpoint) != checkpoint {
+		return PlasticFinal{}, fmt.Errorf("plastic result header mismatch")
+	}
+	initial := make([]int64, plasticCount)
+	if err := binary.Read(r, binary.LittleEndian, initial); err != nil {
+		return PlasticFinal{}, err
+	}
+	last := Stats{Hash: hashInit}
+	checkpoints := make([][]int64, 0, steps/checkpoint)
+	for i := 0; i < steps; i++ {
+		var step, firedCount uint32
+		var hash, spikes, gsat, vsat uint64
+		for _, value := range []any{&step, &firedCount, &hash, &spikes, &gsat, &vsat} {
+			if err := binary.Read(r, binary.LittleEndian, value); err != nil {
+				return PlasticFinal{}, err
+			}
+		}
+		if step != uint32(i) || firedCount > uint32(n) {
+			return PlasticFinal{}, fmt.Errorf("invalid plastic step record %d", i)
+		}
+		fired := make([]uint32, int(firedCount))
+		if err := binary.Read(r, binary.LittleEndian, fired); err != nil {
+			return PlasticFinal{}, err
+		}
+		for j, id := range fired {
+			if id >= uint32(n) || j > 0 && id <= fired[j-1] {
+				return PlasticFinal{}, fmt.Errorf("invalid plastic fired IDs at step %d", i)
+			}
+		}
+		last = Stats{Spikes: spikes, Hash: hash, GSat: gsat, VSat: vsat}
+		if yield != nil {
+			if err := yield(StepResult{Step: step, Fired: fired, Stats: last}); err != nil {
+				return PlasticFinal{}, err
+			}
+		}
+		if (i+1)%checkpoint == 0 {
+			var index uint32
+			if err := binary.Read(r, binary.LittleEndian, &index); err != nil {
+				return PlasticFinal{}, err
+			}
+			if int(index) != len(checkpoints) {
+				return PlasticFinal{}, fmt.Errorf("plastic checkpoint index mismatch")
+			}
+			weights := make([]int64, plasticCount)
+			if err := binary.Read(r, binary.LittleEndian, weights); err != nil {
+				return PlasticFinal{}, err
+			}
+			checkpoints = append(checkpoints, weights)
+		}
+	}
+	var hash, spikes, gsat, vsat uint64
+	for _, value := range []any{&hash, &spikes, &gsat, &vsat} {
+		if err := binary.Read(r, binary.LittleEndian, value); err != nil {
+			return PlasticFinal{}, err
+		}
+	}
+	final := Final{Stats: Stats{Spikes: spikes, Hash: hash, GSat: gsat, VSat: vsat}}
+	if final.Stats != last {
+		return PlasticFinal{}, fmt.Errorf("plastic final stats do not match last step")
+	}
+	final.Counts = make([]uint32, n)
+	if err := binary.Read(r, binary.LittleEndian, final.Counts); err != nil {
+		return PlasticFinal{}, err
+	}
+	if _, err := r.ReadByte(); err != io.EOF {
+		if err == nil {
+			return PlasticFinal{}, fmt.Errorf("trailing plastic result data")
+		}
+		return PlasticFinal{}, err
+	}
+	if len(checkpoints) != steps/checkpoint {
+		return PlasticFinal{}, fmt.Errorf("missing plastic checkpoints")
+	}
+	return PlasticFinal{Final: final, InitialWeights: initial, CheckpointWeights: checkpoints}, nil
 }
 
 func RunCUDA(g *Graph, seed uint32, steps int) ([]StepResult, Final, error) {

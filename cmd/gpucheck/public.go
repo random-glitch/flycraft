@@ -57,3 +57,23 @@ func (p *publicBrainSource) Stats() gpu.Stats {
 	stats := p.brain.Stats()
 	return gpu.Stats{Spikes: stats.Spikes, Hash: stats.Hash, GSat: stats.GSat, VSat: stats.VSat}
 }
+
+func (p *publicBrainSource) Learn(params gpu.LearnParams) error {
+	if params.Lesion || params.Shuffle {
+		return fmt.Errorf("unsupported public learning mode")
+	}
+	if params.KDep < 0 || params.Lam < 0 {
+		return fmt.Errorf("negative public learning parameter")
+	}
+	p.brain.Learn(brain.LearnParams{KDep: params.KDep, Lam: params.Lam})
+	return nil
+}
+
+func (p *publicBrainSource) Weights() []int64 {
+	weights := p.brain.Weights()
+	out := make([]int64, len(weights))
+	for i, weight := range weights {
+		out[i] = int64(weight)
+	}
+	return out
+}
