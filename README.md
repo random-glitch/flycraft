@@ -141,7 +141,9 @@ So the software copy is borderline for live play on a fast desktop CPU. The card
 
 - This is a simplified model of the wiring. It has no body chemistry, and it is not a copy of a living fly.
 - The wiring tests are short, and use one shuffled brain. They will be repeated with more seeds and shuffles in Go.
-- What each cell type does comes from published annotations and has not been checked paper by paper yet.
+- A first audit of the nine role-claim areas against the three cited papers is in [docs/cell-papers.md](docs/cell-papers.md).
+  Some general biological roles are partly supported, but target choice, looming/escape and punishment learning are not
+  verifiable from those accessible texts. The audit does not verify our selected cells, game mappings or behavioural thresholds.
 - Diamond is the goal, not a promise. Whatever it reaches gets published.
 
 ## Credits
