@@ -11,11 +11,13 @@ pathfinder: the brain picks what to go for, when to bite and when to run.
 
 | Stage | State |
 |---|---|
-| Whole brain on the FPGA, 2.3x real time | Done, in `fly-brain-fpga` |
+| Whole brain on the FPGA, 1.88x real time while learning | Done, in `fly-brain-fpga` |
 | Tests of which real circuits could drive a player | Done, results below |
 | Software copy of the brain in Go | Done, matches the card's reference runs spike for spike |
 | Minecraft player in Go | In progress: walking, jumping, climbing and swimming match the game's rules; it walks on a real server; digging, hitting, eating and crafting are next |
-| Live link between the card and the game | After that |
+| Live brain service, on the card or in software | Done: identical answers, and 12,000 game-speed ticks all inside 50 ms ([docs/flyd.md](docs/flyd.md)) |
+| Repeat the wiring tests with more seeds and 10 shuffled brains | In progress |
+| Connect the brain to the player | After that |
 | Survive, climb the tool ladder, learn from damage | After that |
 | Let one brain grow links and another grow links and neurons, then compare | Planned |
 | Evolve a brain over many sped-up generations | Planned |
