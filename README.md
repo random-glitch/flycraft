@@ -2,19 +2,21 @@
 
 Can the wiring of a fruit fly's brain get from empty hands to a diamond in Minecraft?
 
-A spiking simulation of a whole adult fruit-fly brain (138,639 neurons, 15.1 million connections) plays as a normal
-survival player. It runs in real time on a retired datacentre FPGA card. There is no planner, language model or
-pathfinder: the brain picks what to go for, when to bite and when to run.
+A spiking simulation of a whole adult fruit-fly brain (138,639 neurons, 15.1 million connections) is intended to
+control a normal Minecraft survival player. The brain model has run on an FPGA card, but no brain is attached to the
+player yet. The design has no planner, language model or pathfinder: in the intended live loop, the brain rather than
+the body would pick what to go for, when to bite and when to run.
 
-> **Status: early build. It does not play Minecraft yet.** The brain already runs on the card in
-> [fly-brain-fpga](https://github.com/random-glitch/fly-brain-fpga). This repo is the part that gives it a body.
+> **Status: early build. It does not play Minecraft yet.** Commanded player actions and an offline integration loop
+> have been checked; live brain control has not. The brain model is in
+> [fly-brain-fpga](https://github.com/random-glitch/fly-brain-fpga), and this repo is building its body.
 
 | Stage | State |
 |---|---|
 | Whole brain on the FPGA, 1.88x real time while learning | Done, in `fly-brain-fpga` |
-| Tests of which real circuits could drive a player | Done, results below |
-| Software copy of the brain in Go | Done, matches the card's reference runs spike for spike |
-| Minecraft player in Go | In progress: walking and commanded digging, hitting, eating, placing and crafting pass real-server checks; no brain is attached |
+| Tests of which real circuits could drive a player | Short CPU probes done; repeated Go tests and player-driving checks in progress |
+| Software copy of the brain in Go | Implemented; fixed-service twin checked, four whole-brain reference fixtures not independently rechecked |
+| Minecraft player in Go | In progress: final commanded digging, hitting, eating, placing and crafting checks passed on the real server; the final required walk had 0 corrections and 1 death; earlier failures remain logged; no brain is attached |
 | Live brain service, on the card or in software | Done: identical answers, and 12,000 game-speed ticks all inside 50 ms ([docs/flyd.md](docs/flyd.md)) |
 | Repeat the wiring tests with more seeds and 10 shuffled brains | In progress |
 | Connect the brain to the player | After that |
@@ -27,31 +29,33 @@ pathfinder: the brain picks what to go for, when to bite and when to run.
 
 ## Appetites, not orders
 
-The brain is never told "mine that tree". The game only changes how strongly things smell and taste. With no tools, wood
-smells good. When hungry, food does.
+This is the planned control design, not a live result. The brain is never told "mine that tree". The game only changes
+how strongly things smell and taste. With no tools, wood smells good. When hungry, food does.
 
 ```mermaid
 flowchart LR
     G[Minecraft server] -->|nearby things, threats, damage| S[Senses]
     A[Appetite: hunger, missing tools] --> S
-    S -->|drives sensory neurons| B[Fly brain: FPGA card or Go copy]
-    B -->|steering, walking, feeding and escape neurons| K[Key presses]
+    S -->|drives sensory neurons| B[Planned fly brain: FPGA card or Go copy]
+    B -->|steering, walking, feeding and escape neurons| K[Planned key presses]
     K --> G
 ```
 
-| In the game | Neurons driven | What the wiring does |
+| Planned game event | Hand-written sensory mapping | Own probe result or design expectation |
 |---|---|---|
-| Something useful to one side | Small-target cells on that side | Turns towards the stronger one |
-| A mob closing in | Looming cells on that side | Escape cells fire, turns away |
-| Something useful within reach | Sugar taste | Stops walking, feeding cell fires |
-| Lava, poison or the wrong tool | Bitter taste | Feeding drops |
+| Something useful to one side | Small-target cells on that side | CPU probe: turns towards the stronger one |
+| A mob closing in | Looming cells on that side | CPU probe: escape cells fire, turns away |
+| Something useful within reach | Sugar taste | CPU probe: stops walking, feeding cell fires |
+| Lava, poison or the wrong tool | Bitter taste | CPU probe: feeding drops; not every hazard or concentration was tested |
 
-"Feeding cell fires" means use whatever is in front, so the same signal eats food, chops a tree and mines ore.
+In the planned body mapping, "feeding cell fires" means use whatever is in front, so the same signal would eat food,
+chop a tree and mine ore. That mapping is hand-written and has not been demonstrated with a live brain.
 
 ## What the wiring does so far
 
-Firing rates in Hz over 300 ms of brain time, 3 or 4 noise seeds, in a floating-point simulation on a CPU. Turn is left
-minus right steering cells, so positive means left.
+Firing rates in Hz over 300 ms of brain time, 3 or 4 noise seeds, in a floating-point simulation on a CPU. Except for
+the shuffle row, these probes used the modified learning wiring described in `docs/wiring-probe.md`. They are not card
+integer-maths or live-player results. Turn is left minus right steering cells, so positive means left.
 
 | Test | Result |
 |---|---|
@@ -61,40 +65,44 @@ minus right steering cells, so positive means left.
 | Sugar | Feeding cell at 72 to 90 |
 | Sugar and bitter together | Feeding cell drops to 2 to 18 |
 | Sugar while walking | Walking cells fall from 24-26 to 4-10 |
-| Same test, connections shuffled | Steering and escape cells almost silent |
+| Same test, one shuffled copy | Steering and escape cells almost silent |
 
 Some things did not work, and they shaped the design:
 
-- **Learning does not reach the legs.** A fully learned smell clearly changes the memory cells but barely changes movement.
-- **It can't see pixels.** Driving the light-sensor cells never reaches the movement cells.
-- **It is silent with no input**, so wandering needs an added background drive.
-- **It pulls left** when two targets are equal, so it needs one fixed correction.
+- **Zeroing approach links barely changed movement.** This probe changed the memory cells, but it was not a complete learned-smell behaviour test.
+- **The light-sensor probe did not reach movement cells.** This does not rule out every biological pathway.
+- **The no-input probe was silent**, so the planned wandering drive is an added, hand-written input.
+- **Equal targets pulled left.** A correction has not been measured or frozen.
+- **Strong smells can leave memory cells firing after input stops.** Several smells together are untested, so a safe strength is still being sought.
 
 Full results and limits: [docs/wiring-probe.md](docs/wiring-probe.md).
 
 ## What is fly, and what is written by hand
 
-| From the real wiring | Written by hand |
+| Observed in our wiring probes | Written by hand or adapted for the game |
 |---|---|
-| Which target to turn towards | Turning game events into sensory input |
-| Walking, stopping and feeding | Turning motor cells into key presses |
-| Escaping from threats | The appetite table |
-| Which smells the memory cells respond to | The link from memory to appetite, and the learning rule |
+| Target and threat responses in short CPU probes | Turning game events into sensory input |
+| Walking, stopping and feeding responses in short CPU probes | Turning motor cells into key presses |
+| Memory-cell responses to selected smells | The appetite table |
+| | The link from memory to appetite |
+| | The learning rule, adapted from the credited project |
 | | Automatic crafting, and smelling ore through rock |
 
-The body code must never choose a target or a direction. Scored runs will use the same worlds for four players: the real
-brain, a brain with shuffled connections, a body driven by coin flips, and a brain with learning switched off. If the
-coin flips do as well, that will be the headline.
+These probe observations are not biological roles verified by the cited papers. In brain-driven play, the body code
+must not choose a target or a direction; the random-walk and coin-flip programs are separate test controls that
+intentionally choose inputs. Planned scored runs will use the same worlds for the real brain, shuffled connections,
+coin flips and a brain with all learning updates disabled. If the coin flips do as well, that will be the headline.
 
 ## The Go engine
 
-`brain/` is a software copy of the FPGA design, so the project can run without a card. It uses only whole-number maths
-and the Go standard library, and has to match the FPGA project's reference model spike for spike.
+`brain/` is a software implementation of the FPGA design, so the small-brain tests can run without a card. It uses only
+whole-number maths and the Go standard library, and is intended to match the FPGA project's reference model spike for
+spike.
 
 | Design choice | Reason |
 |---|---|
-| Whole numbers only | The same answer on every machine, and on the card |
-| A hash of every spike | One wrong spike in 138,639 neurons fails the test |
+| Whole numbers only | Integer rules for reproducible software/card comparisons |
+| A hash of every spike | Makes spike mismatches visible in reference comparisons |
 | Random numbers from seed, step and neuron number | Results don't depend on thread order |
 | Small made-up brains in the test data | Anyone can test it without the FlyWire data |
 
@@ -102,16 +110,16 @@ Exact rules: [docs/tasks/01-flysim.md](docs/tasks/01-flysim.md).
 
 ## Try it
 
-Needs Go 1.27 or newer. No card, Minecraft or FlyWire data required.
+Needs Go 1.27 or newer. The small-brain tests need no card, Minecraft or FlyWire data. On a Unix-like shell:
 
 ```bash
 git clone https://github.com/random-glitch/flycraft
 cd flycraft
-go test ./brain
+env -u FLYCRAFT_BUNDLE go test -count=1 ./brain
 ```
 
-This checks the engine against the small made-up brains. The whole-brain test skips itself unless `FLYCRAFT_BUNDLE`
-points to a packed copy of the FlyWire data.
+This checks only the engine against small made-up brains. The whole-brain test and benchmark skip themselves unless
+`FLYCRAFT_BUNDLE` points to a directory containing the required bundle files.
 
 | Path | Contents |
 |---|---|
@@ -130,12 +138,13 @@ points to a packed copy of the FlyWire data.
 
 | Check | Result |
 |---|---|
-| Whole brain against four recorded training runs (learning, learning off, shuffled, reversed) | Same spikes, same timing, same saturation counts |
+| Whole-brain reference fixtures (`learn_s0`, `lesion_s0`, `shuffle_s0`, `reversed_s0`) | Not independently rechecked; the test compares recorded spike count, spike hash, and input/voltage saturation counts, not wall-clock timing |
 | Small made-up brains, run in chunks of 1, 7, 50 and 1,000 steps | Same result every time |
-| Go race detector, short tests | Clean |
+| Go race detector | Full-suite pass recorded in `docs/flyd.md`; not rerun for the README audit |
 | One 50 ms game tick of the whole brain, one odour on, 8 workers on an i9-12900KF | 43 to 56 ms across runs |
 
-So the software copy is borderline for live play on a fast desktop CPU. The card is what gives it headroom.
+Recorded comparisons have shown software running more slowly than the card. They do not establish a general live-play
+CPU conclusion.
 
 ## Limits
 
