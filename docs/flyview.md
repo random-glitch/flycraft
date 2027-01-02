@@ -22,7 +22,13 @@ flyview FILE [-listen 127.0.0.1:8900] [-names NAMES.json] [-public] [-neurons N]
 
 Open the printed local address in a browser. `/` serves the page and `/data` serves the same compact JSON drawing data; both are GET/HEAD-only. The page itself does not need to fetch `/data`.
 
-The desktop layout keeps the brain, game, senses, activity, and controls in one compact page. Smaller screens use normal page scrolling; the brain does not get an inner scroll box, and the controls remain in the document flow rather than covering recorded values.
+The desktop layout keeps the brain, game, senses, activity, and controls in one compact page. Readout groups and cells use responsive grids; memory groups span the available brain-panel width on wide screens. Long cell names wrap without ellipsis while spike counts stay visible beside them. Smaller screens use normal page scrolling without horizontal overflow; the brain does not get an inner scroll box, and the controls remain in the document flow rather than covering recorded values.
+
+## Layout check
+
+Run `go test ./cmd/flyview -run TestCellLayout -v` to render the real embedded page in headless Firefox. The test uses a generated recording with 64 made-up readout cells, including 48 memory cells with long and unbroken names, recorded game extras, and counts from zero through six digits. It checks DOM geometry at 1280x720, 1600x900, 1024x768, and 390x844 for complete names, separate name/count rectangles, counts inside their cells, no horizontal overflow, the extras-driven three-column wide layout, and wide-screen use of the brain-panel width. If Firefox is unavailable, the test skips explicitly.
+
+Set `FLYVIEW_LAYOUT_SCREENSHOTS` to a directory outside the repository to save headless Firefox screenshots from the same fixture at 1280x720 and 390x844.
 
 ## Names file
 

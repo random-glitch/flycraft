@@ -58,6 +58,16 @@ type tickInfo struct {
 	Extras     map[string]any `json:"extras,omitempty"`
 }
 
+type viewResponse struct {
+	Tick       uint64   `json:"tick"`
+	Counts     []uint32 `json:"counts"`
+	TickSpikes uint64   `json:"tick_spikes"`
+	StepsDone  uint32   `json:"steps_done"`
+	Learn      bool     `json:"learn"`
+	Forget     bool     `json:"forget"`
+	NewLife    bool     `json:"new_life"`
+}
+
 type pageData struct {
 	Recording recordingInfo `json:"recording"`
 	Inputs    []inputInfo   `json:"inputs"`
@@ -164,7 +174,7 @@ func makeView(recording *record.Recording, names *namesFile, neurons int) (*view
 		if len(tick.Response) == 0 {
 			return nil, fmt.Errorf("tick %d has no response", index+1)
 		}
-		var response flyclient.Response
+		var response viewResponse
 		if err := json.Unmarshal(tick.Response, &response); err != nil {
 			return nil, fmt.Errorf("decode tick %d response: %w", index+1, err)
 		}

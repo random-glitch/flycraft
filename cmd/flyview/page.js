@@ -98,7 +98,7 @@
       return item.entry.kind === kind;
     });
     if (!entries.length) return;
-    const group = make('section', 'kind-group');
+    const group = make('section', 'kind-group kind-' + kind);
     const heading = make('div', 'kind-heading');
     heading.appendChild(make('h3', '', kindLabels[kind] || kind));
     heading.appendChild(make('span', '', entries.length + (entries.length === 1 ? ' cell' : ' cells')));
