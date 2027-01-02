@@ -13,11 +13,12 @@ the body would pick what to go for, when to bite and when to run.
 
 | Stage | State |
 |---|---|
-| Whole brain on the FPGA, 1.88x real time while learning | Done, in `fly-brain-fpga` |
+| Whole brain on the FPGA with learning on | Reported 1.88x real time; not independently rechecked because no landed derivation or result log was found |
 | Tests of which real circuits could drive a player | Short CPU probes done; repeated Go tests and player-driving checks in progress |
 | Software copy of the brain in Go | Implemented; fixed-service twin checked, four whole-brain reference fixtures not independently rechecked |
 | Minecraft player in Go | In progress: final commanded digging, hitting, eating, placing and crafting checks passed on the real server; the final required walk had 0 corrections and 1 death; earlier failures remain logged; no brain is attached |
-| Live brain service, on the card or in software | Done: identical answers, and 12,000 game-speed ticks all inside 50 ms ([docs/flyd.md](docs/flyd.md)) |
+| Card/software service twin | PASS on 12,000 fixed recorded-input ticks; the original comparison excludes `duration_ms` and uses a one-hour correctness budget ([docs/flyd.md](docs/flyd.md)) |
+| Remote service timing | Separate 12,000-tick recorded-input replay at 20 ticks/s: 100% within 50 ms, median 27.825 ms, p99 31.649 ms, worst 32.446 ms, 0 late ticks |
 | Repeat the wiring tests with more seeds and 10 shuffled brains | In progress |
 | Connect the brain to the player | After that |
 | Matched-world arena | Synthetic offline harness checked; no real-brain or Minecraft survival comparison yet |
@@ -26,6 +27,9 @@ the body would pick what to go for, when to bite and when to run.
 | Evolve a brain over many sped-up generations | Planned |
 | Three cards, three flies, one world | Finale |
 | "Frankenstein": evolve extra brain onto the fly's wiring, as big as one 12 GB GPU can hold | Stretch goal |
+
+Neither service proof used actual Minecraft game input; the 10-minute recorded-game-input comparison remains open.
+Remote answer latency is not a pure brain-compute measurement.
 
 ## Appetites, not orders
 
@@ -141,7 +145,7 @@ This checks only the engine against small made-up brains. The whole-brain test a
 | Whole-brain reference fixtures (`learn_s0`, `lesion_s0`, `shuffle_s0`, `reversed_s0`) | Not independently rechecked; the test compares recorded spike count, spike hash, and input/voltage saturation counts, not wall-clock timing |
 | Small made-up brains, run in chunks of 1, 7, 50 and 1,000 steps | Same result every time |
 | Go race detector | Full-suite pass recorded in `docs/flyd.md`; not rerun for the README audit |
-| One 50 ms game tick of the whole brain, one odour on, 8 workers on an i9-12900KF | 43 to 56 ms across runs |
+| One 50 ms whole-brain game tick with one odour on | The stated eight-worker i9-12900KF 43 to 56 ms range is not independently rechecked; no landed benchmark result log was found |
 
 Recorded comparisons have shown software running more slowly than the card. They do not establish a general live-play
 CPU conclusion.
