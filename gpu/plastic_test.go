@@ -163,8 +163,8 @@ func TestRealCUDAPlasticParity(t *testing.T) {
 	plasticStart := []uint32{0, 1, 2, 2, 2, 2, 2, 2}
 	plasticEnd := []uint32{1, 2, 2, 2, 2, 2, 2, 2}
 	plastic := []PlasticLink{
-		{Target: 2, Memory: 4, Shuffled: 5, InitialWeight: 1000, Weight: 1000, Approach: true},
-		{Target: 3, Memory: 4, Shuffled: 5, InitialWeight: 500, Weight: 500, Negative: true, Approach: true},
+		{Target: 2, Memory: 4, Shuffled: 5, InitialWeight: 1000, Weight: 700, Approach: true},
+		{Target: 3, Memory: 4, Shuffled: 5, InitialWeight: 500, Weight: 450, Negative: true, Approach: true},
 	}
 	dan := make([]uint32, DANCount)
 	for i := range dan {

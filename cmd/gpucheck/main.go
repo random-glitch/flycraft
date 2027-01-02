@@ -15,13 +15,18 @@ const fixedSeed = uint32(1)
 func main() {
 	steps := flag.Int("steps", 360, "number of steps per comparison")
 	plastic := flag.Bool("plastic", false, "run the tracked full-plastic fixture")
+	resumeCheck := flag.Bool("resume-check", false, "compare uninterrupted and paused snapshot runs")
 	flag.Parse()
 	if *steps <= 0 {
 		fmt.Fprintln(os.Stderr, "steps must be positive")
 		os.Exit(2)
 	}
 	var err error
-	if *plastic {
+	if *resumeCheck && *plastic {
+		err = fmt.Errorf("resume-check and plastic modes are mutually exclusive")
+	} else if *resumeCheck {
+		err = runResumeCheck(*steps)
+	} else if *plastic {
 		err = runPlastic(*steps)
 	} else {
 		err = run(*steps)
