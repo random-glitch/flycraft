@@ -3,8 +3,10 @@
   const api = globalThis.FlyviewLive;
   const growthApi = globalThis.FlyviewGrowth;
   const curveApi = globalThis.FlyviewCurves;
+  const winnerApi = globalThis.FlyviewWinners;
   const model = new api.LiveModel([]);
   const growthModel = growthApi ? new growthApi.GrowthModel() : null;
+  const winnerModel = winnerApi ? new winnerApi.WinnerModel() : null;
   let tickSource = null;
   let frameSource = null;
   let growthSource = null;
@@ -14,6 +16,17 @@
     const curveModel = new curveApi.CurvesModel();
     curveModel.accept(curveApi.madeUpCSV);
     curveApi.renderCurves(document, curveModel);
+  }
+  if (winnerApi && winnerModel) {
+    try {
+      const demo = winnerApi.madeUpWinnerJSON;
+      if (typeof demo === 'string') {
+        winnerModel.accept(demo);
+        winnerApi.renderWinners(document, winnerModel);
+      }
+    } catch (error) {
+      winnerApi.reportWinners(document, error);
+    }
   }
 
   function draw() {

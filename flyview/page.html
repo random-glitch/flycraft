@@ -33,10 +33,23 @@
       <div id="curves-plot" class="curve-plot"></div>
       <table id="curves-readout" class="curve-readout"></table>
     </section>
+    <section id="winners-pane" class="pane winners-pane" aria-labelledby="winners-heading">
+      <div class="pane-heading"><p class="eyebrow">MADE-UP DISPLAY</p><h2 id="winners-heading">Saved winner comparison</h2></div>
+      <p id="winners-status" class="state" role="status">Made-up three-generation demonstration only; no training result.</p>
+      <div class="winner-selectors">
+        <label for="winner-left-generation">Left generation</label>
+        <select id="winner-left-generation"><option value="1">Generation 1</option></select>
+        <label for="winner-right-generation">Right generation</label>
+        <select id="winner-right-generation"><option value="3">Generation 3</option></select>
+      </div>
+      <div id="winner-comparison"></div>
+    </section>
   </main>
   <script>%%FLYVIEW_LIVE_JS%%</script>
   <script>%%FLYVIEW_GROWTH_JS%%</script>
   <script>%%FLYVIEW_CURVES_JS%%</script>
+  <script>%%FLYVIEW_WINNERS_JS%%</script>
+  <script>globalThis.FlyviewWinnerDemo = %%FLYVIEW_WINNERS_DEMO%%;</script>
   <script>%%FLYVIEW_PAGE_JS%%</script>
 </body>
 </html>

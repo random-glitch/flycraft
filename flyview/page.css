@@ -39,7 +39,7 @@ h2 { margin-bottom: 0; font-size: 18px; }
 .cell.escape-flash { border-color: var(--escape); animation: escape-flash 240ms ease-out; }
 .cell.escape-flash .cell-light { background: var(--escape); opacity: 1; }
 @keyframes escape-flash { 0% { box-shadow: 0 0 18px var(--escape); } 100% { box-shadow: 0 0 5px var(--escape); } }
-.growth-pane, .curves-pane { grid-column: 1 / -1; }
+.growth-pane, .curves-pane, .winners-pane { grid-column: 1 / -1; }
 .curve-plot { min-width: 0; overflow-x: auto; }
 .curve-svg { display: block; width: 100%; min-width: 560px; height: auto; background: #11181e; border: 1px solid var(--line); border-radius: 5px; }
 .curve-axis { stroke: var(--muted); stroke-width: 1.5; }
@@ -63,6 +63,17 @@ h2 { margin-bottom: 0; font-size: 18px; }
 .curve-readout th, .curve-readout td { padding: 5px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 .curve-readout th { color: var(--text); background: #11181e; }
 .curve-best-label { color: var(--text); }
+.winner-selectors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.winner-selectors label { color: var(--text); font-weight: 700; }
+.winner-selectors select { padding: 5px; border: 1px solid var(--line); border-radius: 4px; background: #11181e; color: var(--text); }
+#winner-comparison { min-width: 0; overflow-x: auto; }
+.winner-table { width: 100%; border-collapse: collapse; font: 12px ui-monospace, monospace; }
+.winner-table caption { margin-bottom: 6px; color: var(--muted); text-align: left; }
+.winner-table th, .winner-table td { padding: 5px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.winner-table th { color: var(--text); background: #11181e; }
+.winner-list { margin: 0; padding-left: 18px; }
+.winner-list-item { margin-bottom: 4px; overflow-wrap: anywhere; }
+.winner-empty { margin: 0; color: var(--muted); }
 .growth-events { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
 .growth-event { display: grid; gap: 3px; min-width: 0; padding: 7px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 5px; background: #11181e; }
 .growth-added { border-left-color: var(--growth-added); }

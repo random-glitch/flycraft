@@ -17,5 +17,11 @@ var growthJS string
 //go:embed curves.js
 var curvesJS string
 
+//go:embed winners.js
+var winnersJS string
+
+//go:embed winners_demo.json
+var winnersDemoJSON string
+
 //go:embed page.js
 var pageJS string
