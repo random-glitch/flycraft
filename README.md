@@ -18,6 +18,7 @@ pathfinder: the brain picks what to go for, when to bite and when to run.
 | Live brain service, on the card or in software | Done: identical answers, and 12,000 game-speed ticks all inside 50 ms ([docs/flyd.md](docs/flyd.md)) |
 | Repeat the wiring tests with more seeds and 10 shuffled brains | In progress |
 | Connect the brain to the player | After that |
+| Matched-world arena | Synthetic offline harness checked; no real-brain or Minecraft survival comparison yet |
 | Survive, climb the tool ladder, learn from damage | After that |
 | Let one brain grow links and another grow links and neurons, then compare | Planned |
 | Evolve a brain over many sped-up generations | Planned |
