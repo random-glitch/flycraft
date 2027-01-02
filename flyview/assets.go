@@ -14,5 +14,8 @@ var liveJS string
 //go:embed growth.js
 var growthJS string
 
+//go:embed curves.js
+var curvesJS string
+
 //go:embed page.js
 var pageJS string

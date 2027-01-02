@@ -11,6 +11,10 @@
   --growth-removed: #ff9b85;
   --growth-neuron: #9cc8ff;
   --growth-link: #e7b5ff;
+  --curve-selection: #8bd5c2;
+  --curve-random: #9cc8ff;
+  --curve-practice: #e7b5ff;
+  --curve-random-practice: #ff9b85;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -35,7 +39,30 @@ h2 { margin-bottom: 0; font-size: 18px; }
 .cell.escape-flash { border-color: var(--escape); animation: escape-flash 240ms ease-out; }
 .cell.escape-flash .cell-light { background: var(--escape); opacity: 1; }
 @keyframes escape-flash { 0% { box-shadow: 0 0 18px var(--escape); } 100% { box-shadow: 0 0 5px var(--escape); } }
-.growth-pane { grid-column: 1 / -1; }
+.growth-pane, .curves-pane { grid-column: 1 / -1; }
+.curve-plot { min-width: 0; overflow-x: auto; }
+.curve-svg { display: block; width: 100%; min-width: 560px; height: auto; background: #11181e; border: 1px solid var(--line); border-radius: 5px; }
+.curve-axis { stroke: var(--muted); stroke-width: 1.5; }
+.curve-axis-label { fill: var(--text); font: 13px system-ui, sans-serif; font-weight: 700; }
+.curve-tick { fill: var(--muted); font: 11px ui-monospace, monospace; }
+.curve-tick-mark { stroke: var(--muted); stroke-width: 1; }
+.curve-line { stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.curve-selection-unseen { stroke: var(--curve-selection); }
+.curve-random-unseen { stroke: var(--curve-random); }
+.curve-selection-practice { stroke: var(--curve-practice); }
+.curve-random-practice { stroke: var(--curve-random-practice); }
+.curve-marker { stroke: #11181e; stroke-width: 1.5; }
+.curve-marker-circle { fill: var(--curve-selection); }
+.curve-marker-square { fill: var(--curve-random); }
+.curve-marker-triangle { fill: var(--curve-practice); }
+.curve-marker-diamond { fill: var(--curve-random-practice); }
+.curve-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; }
+.curve-legend-item { overflow-wrap: anywhere; }
+.curve-readout { width: 100%; margin-top: 12px; border-collapse: collapse; font: 12px ui-monospace, monospace; }
+.curve-readout caption { margin-bottom: 6px; color: var(--muted); text-align: left; }
+.curve-readout th, .curve-readout td { padding: 5px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.curve-readout th { color: var(--text); background: #11181e; }
+.curve-best-label { color: var(--text); }
 .growth-events { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
 .growth-event { display: grid; gap: 3px; min-width: 0; padding: 7px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 5px; background: #11181e; }
 .growth-added { border-left-color: var(--growth-added); }

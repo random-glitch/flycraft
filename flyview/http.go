@@ -12,7 +12,7 @@ import (
 )
 
 func renderPage() ([]byte, error) {
-	placeholders := []string{"%%FLYVIEW_CSS%%", "%%FLYVIEW_LIVE_JS%%", "%%FLYVIEW_GROWTH_JS%%", "%%FLYVIEW_PAGE_JS%%"}
+	placeholders := []string{"%%FLYVIEW_CSS%%", "%%FLYVIEW_LIVE_JS%%", "%%FLYVIEW_GROWTH_JS%%", "%%FLYVIEW_CURVES_JS%%", "%%FLYVIEW_PAGE_JS%%"}
 	for _, placeholder := range placeholders {
 		if !strings.Contains(pageHTML, placeholder) {
 			return nil, fmt.Errorf("flyview: page template is missing %s", placeholder)
@@ -22,6 +22,7 @@ func renderPage() ([]byte, error) {
 		"%%FLYVIEW_CSS%%", pageCSS,
 		"%%FLYVIEW_LIVE_JS%%", liveJS,
 		"%%FLYVIEW_GROWTH_JS%%", growthJS,
+		"%%FLYVIEW_CURVES_JS%%", curvesJS,
 		"%%FLYVIEW_PAGE_JS%%", pageJS,
 	).Replace(pageHTML)
 	return []byte(page), nil

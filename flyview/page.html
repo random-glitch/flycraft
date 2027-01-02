@@ -27,9 +27,16 @@
       <p id="growth-status" class="state">No growth audit events yet.</p>
       <ol id="growth-events" class="growth-events"></ol>
     </section>
+    <section id="curves-pane" class="pane curves-pane" aria-labelledby="curves-heading">
+      <div class="pane-heading"><p class="eyebrow">MADE-UP DISPLAY</p><h2 id="curves-heading">Evolver curves</h2></div>
+      <p id="curves-status" class="state">Made-up demonstration only; no training result.</p>
+      <div id="curves-plot" class="curve-plot"></div>
+      <table id="curves-readout" class="curve-readout"></table>
+    </section>
   </main>
   <script>%%FLYVIEW_LIVE_JS%%</script>
   <script>%%FLYVIEW_GROWTH_JS%%</script>
+  <script>%%FLYVIEW_CURVES_JS%%</script>
   <script>%%FLYVIEW_PAGE_JS%%</script>
 </body>
 </html>

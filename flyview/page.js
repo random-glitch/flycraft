@@ -2,12 +2,19 @@
   'use strict';
   const api = globalThis.FlyviewLive;
   const growthApi = globalThis.FlyviewGrowth;
+  const curveApi = globalThis.FlyviewCurves;
   const model = new api.LiveModel([]);
   const growthModel = growthApi ? new growthApi.GrowthModel() : null;
   let tickSource = null;
   let frameSource = null;
   let growthSource = null;
   let closed = false;
+
+  if (curveApi) {
+    const curveModel = new curveApi.CurvesModel();
+    curveModel.accept(curveApi.madeUpCSV);
+    curveApi.renderCurves(document, curveModel);
+  }
 
   function draw() {
     api.render(document, model);
