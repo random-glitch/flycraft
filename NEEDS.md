@@ -11,9 +11,9 @@ fixed-seed JSONL proofs in `docs/flyd.md` used recorded service input, not actua
 - A Linux host with the Phase 4 `fly-brain` chip image already loaded and read/write access to its PCIe BAR0 `resource0`.
   `flyd` does not program flash. Non-Linux PCIe access is unsupported.
 - The wiring bundle directory on the service host, Go, and a second networked machine for the timing client.
-- `RECORDING`: one gzip `record/` file made from actual game input while the card service is running, with 12,000 ticks of
-  500 steps, no lost ticks and no cut ending. Keep the recording, bundle, cell lists, listener addresses and resource path
-  outside the repo.
+- `RECORDING`: one gzip JSON Lines recording in the landed `record` package format, made from actual game input while the
+  card service is running, with 12,000 ticks of 500 steps, no lost ticks and no cut ending. Keep the recording, bundle, cell
+  lists, listener addresses and resource path outside the repo.
 
 The current landed checkout has no live-Minecraft recording adapter. Offline adapter drafts are not landed evidence and have
 not produced a qualifying real-server/card recording. Hardware alone cannot produce `RECORDING` until a validated adapter is
