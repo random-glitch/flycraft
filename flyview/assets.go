@@ -1,0 +1,15 @@
+package flyview
+
+import _ "embed"
+
+//go:embed page.html
+var pageHTML string
+
+//go:embed page.css
+var pageCSS string
+
+//go:embed live.js
+var liveJS string
+
+//go:embed page.js
+var pageJS string

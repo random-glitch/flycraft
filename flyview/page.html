@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>flyview — live game and brain</title>
+  <style>%%FLYVIEW_CSS%%</style>
+</head>
+<body>
+  <header>
+    <p class="eyebrow">FLYVIEW / LIVE FOUNDATION</p>
+    <h1>Game and brain</h1>
+    <p id="view-status" role="status">Connecting to the injected live sources.</p>
+  </header>
+  <main class="live-layout">
+    <section id="game-pane" class="pane" aria-labelledby="game-heading">
+      <div class="pane-heading"><p class="eyebrow">BODY</p><h2 id="game-heading">Game</h2></div>
+      <img id="game-frame" alt="Latest injected game frame" hidden>
+      <pre id="game-state" class="state">No game frame yet.</pre>
+    </section>
+    <section id="brain-pane" class="pane" aria-labelledby="brain-heading">
+      <div class="pane-heading"><p class="eyebrow">READOUT</p><h2 id="brain-heading">Brain</h2></div>
+      <div id="brain-cells" class="cells"></div>
+    </section>
+  </main>
+  <script>%%FLYVIEW_LIVE_JS%%</script>
+  <script>%%FLYVIEW_PAGE_JS%%</script>
+</body>
+</html>

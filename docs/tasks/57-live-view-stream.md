@@ -1,0 +1,67 @@
+# Task 57: implement the Stage 8 live fly view stream
+
+## What and why
+
+Implement the live-view foundation for the open Stage 8 show item as runnable Go/JavaScript code with tests. Stream brain ticks and game frames from injected running-fly sources into a two-pane page, with escape cells flashing only on an explicit jump key state. This does not claim the required 60-second real video, a live brain result, or Stage 8 completion.
+
+## Allowed files
+
+Add new code/test/asset files only in the new `flyview/` directory and edit only `docs/tasks/57-live-view-stream.md` to append the implementation/result record. Read tracked `cmd/flyview/`, `record/`, `flyclient/`, and `PLAN.md` for context, but do not edit them. Do not import or edit `evolve/`, `grow/`, `mind/`, `cmd/wiretest/`, `motor/`, `player/`, `flybody/`, `cmd/flybody/`, or any other uncommitted package. Use only the Go standard library, already tracked modules, and dependency-free browser JavaScript.
+
+## Required implementation
+
+- Define injected tick and game-frame source interfaces plus a live HTTP handler. A later running-fly adapter can supply real data without putting target selection, motor policy, or uncommitted dependencies in this package.
+- Serve a two-pane HTML page (game and brain), a bounded live tick event stream, and a game-frame stream. Use explicit content types, cancellation, heartbeat/close behavior, and loopback-only listening policy for any listener helper.
+- Validate tick sequence, readout ID/count alignment, finite sensor values, and explicit pre/post state. Preserve input group 0 as empty/zero. Detect and report gaps, malformed ticks, slow consumers, and source failures; never silently drop a tick or block a producer indefinitely.
+- Keep a bounded replay buffer with explicit dropped-oldest metrics. Disconnect slow clients without leaking goroutines. Return independent snapshot/event data so callers cannot mutate shared state.
+- Browser logic must render made-up readout counts separately and add the escape/jump flashing class only when an escape-class cell is active AND the explicit post-tick jump key is true. Escape count alone must not imply a jump. Escape HTML/text and handle malformed events without executing injected content.
+
+## Done means — fixed before implementation/tests
+
+1. Run exactly `env -u FLYCRAFT_BUNDLE go test -count=1 ./flyview`, `env -u FLYCRAFT_BUNDLE go test -race -count=1 ./flyview`, `env -u FLYCRAFT_BUNDLE go vet ./flyview`, and `gofmt -l flyview`; tests/vet pass and gofmt prints nothing. Run the dependency-free Node tests with `node --test flyview/*.test.js`, plus `git diff --check` and scoped untracked-file whitespace checks.
+2. Go `httptest` tests prove both streams, headers, cancellation, heartbeat/close, malformed tick rejection, sequence-gap reporting, exact readout alignment, group-0 empty/zero, bounded buffering with metrics, independent snapshots, and slow-client disconnect without producer blockage or goroutine leaks.
+3. Node tests prove two-pane rendering, separate counts, explicit escape-AND-jump flashing, no flash for escape without jump or jump without escape, reset/new-life behavior, malformed-event handling, and HTML/text escaping. Fixtures use only made-up IDs/labels.
+4. Append exact changed files, commands, observed results, every intermediate failure, and limitations to this spec. State that no real running fly, Minecraft server/card, 60-second capture, or live behavioral result was tested; do not tick PLAN.md.
+
+## Rules
+
+Go and dependency-free browser JavaScript only; no new module or package download. The brain decides and the body obeys. No planner, pathfinder, target picking, authored unstick behavior, or motor policy. No real bundle, FlyWire identifier/mapping, private address, credential, or machine path. Do not edit PLAN.md, README.md, NEEDS.md, go.mod, go.sum, go.sh, .gitignore, existing `cmd/flyview/`, or another worker's files. Do not commit or leave background processes.
+
+## Implementation and verification record
+
+- Added the standard-library-only `flyview` hub with injected channel-based `TickSource` and `GameFrameSource` interfaces, deep-copied snapshots/events, bounded tick/frame replay buffers, dropped-oldest and failure metrics, nonblocking subscriber queues, slow-consumer disconnects, and loopback-only listener helpers.
+- Added `/`, `/snapshot`, `/metrics`, `/events` (tick SSE), and `/frames` (game-frame SSE), with explicit content types, request cancellation, write deadlines, heartbeats, replay, and close events. Tick validation covers sequence/gaps, exact configured readout ID/count alignment, finite nonnegative sensors with group 0 present and zero, and explicit finite pre/post state with an explicit post-tick jump key. Forward gaps emit a `gap` event and retain the later valid tick; malformed ticks emit an `error` event and are not published as valid ticks.
+- Added dependency-free browser assets. The page has separate game and brain panes; rendering uses `textContent`/DOM nodes rather than injected HTML, validates events and image data URLs, resets the old frame on `new_life`, and applies `escape-flash` only for an active escape-class cell with `post.keys.jump === true`.
+- Changed files: `flyview/assets.go`, `flyview/http.go`, `flyview/view.go`, `flyview/page.html`, `flyview/page.css`, `flyview/live.js`, `flyview/page.js`, `flyview/view_test.go`, `flyview/http_test.go`, `flyview/live.test.js`, and this Task 57 spec. No existing `cmd/flyview/` file or other package was edited; no commit was made.
+- Intermediate failure: the first `gofmt -w flyview/*.go && env -u FLYCRAFT_BUNDLE go test -count=1 ./flyview` build failed at `flyview/view.go:501:17` because `cloneTick` returned a `Tick` where `*Tick` was required. The latest-tick assignment was changed to take a pointer to an independent clone; the rerun passed (the package then had no test files yet).
+- Intermediate failure: the first `node --test flyview/*.test.js` run failed 2 of 6 tests because two draft assertions incorrectly expected valid operations to throw (`live.test.js` lines 133 and 144). The assertions were corrected to test a non-boolean jump and text-safe rendering; the rerun passed all 6 tests. A trial directory-wide `git diff --no-index --check /dev/null flyview` also failed with `error: Could not access 'flyview/null'`; it was replaced by the per-untracked-file check below.
+- Final `env -u FLYCRAFT_BUNDLE go test -count=1 ./flyview` — PASS (`ok ... 0.083s`). The tests use made-up IDs/labels and fake sources, and cover malformed ticks, gaps, readout alignment, group 0, replay metrics, independent snapshots, both HTTP streams, headers, cancellation, heartbeat/close, source failure, and slow-client producer/handler shutdown.
+- Final `env -u FLYCRAFT_BUNDLE go test -race -count=1 ./flyview` — PASS (`ok ... 1.098s`).
+- Final `env -u FLYCRAFT_BUNDLE go vet ./flyview` — PASS with no output.
+- Final `gofmt -l flyview` — PASS with no output.
+- Final `node --test flyview/*.test.js` — PASS, 6 tests, 0 failures. The Node tests use a small fake DOM, not a real browser.
+- Final `git diff --check` — PASS with no output.
+- Final scoped untracked-file whitespace check — PASS with no output:
+  `failed=0; while IFS= read -r file; do output=$(git diff --no-index --check /dev/null "$file" 2>&1); code=$?; if [ -n "$output" ] || [ "$code" -gt 1 ]; then printf '%s\n' "$output"; failed=1; fi; done < <(git ls-files --others --exclude-standard -- flyview docs/tasks/57-live-view-stream.md); exit "$failed"`
+- Limitations: no real running fly, Minecraft server, FPGA card, real bundle/recording, 60-second capture, real browser geometry, or live behavioral result was tested. This is only the offline Stage 8 live-view foundation; `PLAN.md` was not ticked and Stage 8 is not claimed complete. No background process or commit was left behind.
+
+## Review-fix implementation and verification record
+
+- This pass changed `flyview/view.go`, `flyview/http.go`, `flyview/live.js`, `flyview/page.js`, `flyview/view_test.go`, `flyview/http_test.go`, `flyview/live.test.js`, and this Task 57 spec. The earlier record above remains unchanged; the complete Task 57 file set also includes `flyview/assets.go`, `flyview/page.html`, and `flyview/page.css`.
+- Added required deep-copied `Config.Groups` and `Snapshot.Groups` catalogues matching `record.Header.Groups` shape, with a present but actually empty group 0. Tick validation now requires exact strength/group count alignment as well as exact readout ID/count/order alignment and zero group-0 strength. Empty readout, group, ID, and count collections are emitted as arrays rather than `null`.
+- Added positive, JavaScript-safe `generation` markers to ticks, frames, and snapshots. Publication tracks generation transitions and per-life sequence resets after an explicit `new_life`; old-generation frames are rejected. Tick and frame sequences above `9007199254740991` are rejected, while the exact maximum is accepted in tests.
+- Stream write deadlines now cover initial `WriteHeader` plus `Flush`, and every event `Write` plus `Flush`, including heartbeats and close draining. Deadlines are cleared by a deferred cleanup on all return paths. Regression writers verify both a blocking `Flush` after a returning `Write` and initial-header deadline scope.
+- Browser `LiveModel` now validates required readout/group catalogues before mutation, applies snapshots atomically, tracks tick/frame sequences per generation, rejects duplicate/older events (including snapshot-followed-by-replay duplicates), and prevents old-life frames from undoing `new_life` or reset. The page treats stale replay events as expected duplicates. Counts and escape flashing are looked up by cell ID rather than slice position.
+- No new failing check occurred in this review-fix pass. Earlier intermediate failures are retained in the record above. Final `env -u FLYCRAFT_BUNDLE go test -count=1 ./flyview` — PASS (`ok ... 0.123s`). Final `env -u FLYCRAFT_BUNDLE go test -race -count=1 ./flyview` — PASS (`ok ... 1.138s`). Final `env -u FLYCRAFT_BUNDLE go vet ./flyview` — PASS with no output. Final `gofmt -l flyview` — PASS with no output.
+- Final `node --test flyview/*.test.js` — PASS, 10 tests, 0 failures. The tests use a fake DOM, not a real browser. Final `git diff --check` — PASS with no output. Final scoped untracked-file whitespace check — PASS with no output:
+  `failed=0; while IFS= read -r file; do output=$(git diff --no-index --check /dev/null "$file" 2>&1); code=$?; if [ -n "$output" ] || [ "$code" -gt 1 ]; then printf '%s\n' "$output"; failed=1; fi; done < <(git ls-files --others --exclude-standard -- flyview docs/tasks/57-live-view-stream.md); exit "$failed"`
+- Injected sources must now supply the complete group/readout catalogues and positive generation markers; no running-fly adapter was added. No real running fly, Minecraft server, FPGA card, real bundle/recording, 60-second capture, real browser geometry, or live behavioral result was tested. This remains only an offline Stage 8 foundation; `PLAN.md` was not ticked, Stage 8 is not claimed complete, and no commit or background process was left behind.
+
+## Lifecycle-fix implementation and verification record
+
+- This pass changed `flyview/view.go`, `flyview/live.js`, `flyview/view_test.go`, `flyview/live.test.js`, and this Task 57 spec. The browser now accepts only a genuinely empty generation-0 snapshot on an untouched initial model; generation 0 with events, after reset or a later generation, and negative/unsafe generations remain rejected. Go and browser tick publication reject same-generation `new_life` when prior tick/frame state exists without mutating tick, frame, or sequence state; a valid later-generation `new_life` still clears the old frame.
+- Added a regression matching the actual fresh `Hub.Snapshot()` JSON shape and proving subsequent first tick/frame acceptance, plus Go and Node frame-only and mixed-state lifecycle regressions. The tests also prove rejected `new_life` does not consume a sequence and later-generation clearing still works.
+- No failing check occurred in this lifecycle-fix verification pass. Final `env -u FLYCRAFT_BUNDLE go test -count=1 ./flyview` — PASS (`ok ... 0.116s`). Final `env -u FLYCRAFT_BUNDLE go test -race -count=1 ./flyview` — PASS (`ok ... 1.135s`). Final `env -u FLYCRAFT_BUNDLE go vet ./flyview` — PASS with no output. Final `gofmt -l flyview` — PASS with no output.
+- Final `node --test flyview/*.test.js` — PASS, 12 tests, 0 failures. The tests use a fake DOM, not a real browser. Final `git diff --check` — PASS with no output. Since `flyview/` and this spec are untracked, the final scoped untracked-file whitespace check also passed with no output:
+  `failed=0; while IFS= read -r file; do output=$(git diff --no-index --check /dev/null "$file" 2>&1); code=$?; if [ -n "$output" ] || [ "$code" -gt 1 ]; then printf '%s\n' "$output"; failed=1; fi; done < <(git ls-files --others --exclude-standard -- flyview docs/tasks/57-live-view-stream.md); exit "$failed"`
+- Limitations: synthetic fixtures and a fake DOM only; no real running fly, Minecraft server, FPGA card, real bundle/recording, 60-second capture, real browser geometry, or live behavioral result was tested. This remains only an offline Stage 8 foundation; `PLAN.md` was not ticked, Stage 8 is not claimed complete, and no commit or background process was left behind.
