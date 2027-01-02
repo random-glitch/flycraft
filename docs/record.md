@@ -26,6 +26,7 @@ The writer flushes every tick and a background ticker syncs every 250 ms, includ
 flyreplay info FILE
 flyreplay check FILE -addr HOST:PORT
 flyreplay pace FILE -addr HOST:PORT [-rate TICKS_PER_SECOND]
+flyreplay livecheck FILE [-ticks N]
 ```
 
 `info` reports tick count, brain time covered, late ticks, slowest service tick, total spikes, learning steps, new lives, whether the file was cut, and known lost ticks.
@@ -37,3 +38,17 @@ flyreplay pace FILE -addr HOST:PORT [-rate TICKS_PER_SECOND]
 The common start is immediately before the first request. Request N is scheduled at `(N-1)/rate` from that start, using an absolute schedule rather than a sleep after the previous response. The first request is sent immediately. If the client is behind schedule, it sends the next request immediately, counts a schedule overrun, and continues without dropping ticks. Schedule waiting is not included in request latency. An answer counts within budget when its measured request latency is less than or equal to 50 ms. The report includes ticks sent, requested rate, within-budget count and percentage, median, p99, and worst request latency, server-reported late answers, and schedule overruns. Median and p99 use sorted nearest-rank percentiles: index `ceil(p*N)-1`, with `p=0.50` and `p=0.99` respectively.
 
 `pace` exits 0 only after all ticks are sent and at least 99% of answers are within 50 ms. It exits 1 for a timing miss after printing the measured result. Usage, recording, connection, and protocol errors exit 2. Use fresh stateful services with the same wiring for separate `check` and `pace` runs; each replay advances service state. `pace` has not been run on the real card, so its real-card correctness and timing remain untested.
+
+## Offline live-recording validation
+
+`livecheck` validates a recording without opening a listener or contacting Minecraft, a card, a bundle, or the network. `FILE` is the gzip JSON Lines recording. `-ticks N` is optional and must be a positive integer; when present, the file must contain exactly N ticks. Without it, any positive tick count is accepted. An empty recording is rejected.
+
+A valid file exits 0 and prints `live recording ticks: N` and `mismatches: 0`. Validation mismatches exit 1, identify the header, recording, or failing tick and field, and print `mismatches: N`. Each failed tick contributes one mismatch regardless of how many defects it has; each header or recording-level failure contributes one. Bad arguments and failures reading or decoding the recording container exit 2. An invalid or undecodable tick response is reported as a tick response validation mismatch. The command never retries or rewrites a recording.
+
+The header must have exactly 32 input groups (both the count and actual group list), an empty group 0 cell list, positive `steps_per_tick`, and a `readout_cells` count equal to the actual readout list length. The recording must not be cut, empty, or lossy, including a nonzero `lost_ticks` footer or tick value.
+
+Every tick must have exactly 32 finite, nonnegative input strengths with group 0 at zero; positive input steps equal to the header steps; and a stored request exactly equal to `flyclient.NewRequest(input)`. Its response must decode successfully, be successful, and have an empty error. `steps_done` must equal the input steps exactly; zero is never treated as an unspecified fallback. Response cell IDs must equal the header readout in the same order, with exactly one count per cell ID.
+
+The current live-adapter extras contract is required: post-tick `position` is three finite numbers, and `health`, `hunger`, and `keys` are present. Pre-tick `pre_tick` contains `position` (three finite numbers), `health`, `hunger`, and `yaw`. `keys` contains finite numeric `forward`, `left`, `yaw`, and `pitch`, boolean `jump` and `sprint`, and `forward` and `left` in the inclusive range [-1,1]. Missing fields and wrongly typed fields are mismatches. The checker does not infer targets, corrections, death, or behavior from positions.
+
+Structural validation does not prove real-game origin, an error-free adapter exit, absence of server corrections, real wiring, or Stage 2 timing/correctness; those still require the adapter result and the separate replay/card runs.

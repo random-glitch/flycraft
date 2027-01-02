@@ -59,6 +59,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return code
+	case "livecheck":
+		path, expectedTicks, err := parseLiveCheckArgs(args[1:])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		code, err := liveCheck(path, expectedTicks, stdout)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		return code
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
