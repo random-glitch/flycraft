@@ -60,6 +60,7 @@ type Engine struct {
 	factory           ControllerFactory
 	inheritGrownLinks bool
 	ancestor          Genome
+	checkpointWriter  checkpointWriteFunc
 }
 
 func NewEngine(manifest Manifest, factory ControllerFactory, inheritGrownLinks bool) (*Engine, error) {
@@ -172,6 +173,10 @@ func Breed(parents []Candidate, population, childrenPerParent, mutationEvents, g
 }
 
 func (e *Engine) Run() (*Report, error) {
+	return e.run("", nil, 0)
+}
+
+func (e *Engine) run(checkpointPath string, resumed *checkpointRunState, pauseAfter int) (*Report, error) {
 	if e == nil || e.factory == nil {
 		return nil, fmt.Errorf("engine or controller factory is nil")
 	}
@@ -179,132 +184,172 @@ func (e *Engine) Run() (*Report, error) {
 	if err := manifest.Validate(); err != nil {
 		return nil, err
 	}
-	initial, err := InitialPopulation(e.ancestor, manifest, e.inheritGrownLinks, newRandom(manifest.RandomSeed, 0))
-	if err != nil {
-		return nil, err
+	var state *checkpointRunState
+	if resumed != nil {
+		state = resumed
+	} else {
+		if checkpointPath != "" {
+			if err := prepareCheckpoint(checkpointPath, e); err != nil {
+				return nil, err
+			}
+		}
+		initial, err := InitialPopulation(e.ancestor, manifest, e.inheritGrownLinks, newRandom(manifest.RandomSeed, 0))
+		if err != nil {
+			return nil, err
+		}
+		state = &checkpointRunState{
+			selectionPopulation: cloneCandidates(initial),
+			randomPopulation:    cloneCandidates(initial),
+			selectionMutation:   newRandom(manifest.RandomSeed, 1),
+			randomMutation:      newRandom(manifest.RandomSeed, 1),
+			randomParentSource:  newRandom(manifest.RandomSeed, 2),
+		}
 	}
-	selectionPopulation := cloneCandidates(initial)
-	randomPopulation := cloneCandidates(initial)
-	selectionMutation := newRandom(manifest.RandomSeed, 1)
-	randomMutation := newRandom(manifest.RandomSeed, 1)
-	randomParentSource := newRandom(manifest.RandomSeed, 2)
-	selectionReport := ArmReport{}
-	randomReport := ArmReport{}
-	lastGeneration := 0
-	stopReason := ""
-	stopArm := ""
-	for generation := 1; generation <= manifest.MaxGenerations; generation++ {
-		lastGeneration = generation
-		practiceEvaluations, practiceRunners := e.evaluatePopulation(selectionPopulation, manifest.PracticeWorlds, "selection")
-		selectionReport.EvaluationCount += practiceEvaluations
-		selectionReport.RunnerCalls += practiceRunners
-		practiceEvaluations, practiceRunners = e.evaluatePopulation(randomPopulation, manifest.PracticeWorlds, "random-parents")
-		randomReport.EvaluationCount += practiceEvaluations
-		randomReport.RunnerCalls += practiceRunners
+	if state.terminal {
+		return e.reportFromState(manifest, state), nil
+	}
+	for generation := state.lastGeneration + 1; generation <= manifest.MaxGenerations; generation++ {
+		state.lastGeneration = generation
+		practiceEvaluations, practiceRunners := e.evaluatePopulation(state.selectionPopulation, manifest.PracticeWorlds, "selection")
+		state.selectionReport.EvaluationCount += practiceEvaluations
+		state.selectionReport.RunnerCalls += practiceRunners
+		practiceEvaluations, practiceRunners = e.evaluatePopulation(state.randomPopulation, manifest.PracticeWorlds, "random-parents")
+		state.randomReport.EvaluationCount += practiceEvaluations
+		state.randomReport.RunnerCalls += practiceRunners
 
-		selectionParents, err := ChooseParents(selectionPopulation, manifest.ParentCount, SelectByPractice, nil)
+		selectionParents, err := ChooseParents(state.selectionPopulation, manifest.ParentCount, SelectByPractice, nil)
 		if err != nil {
 			return nil, err
 		}
-		randomParents, err := ChooseParents(randomPopulation, manifest.ParentCount, SelectRandomParents, randomParentSource)
+		randomParents, err := ChooseParents(state.randomPopulation, manifest.ParentCount, SelectRandomParents, state.randomParentSource)
 		if err != nil {
 			return nil, err
 		}
-		selectionBest, err := ChooseBest(selectionPopulation)
+		selectionBest, err := ChooseBest(state.selectionPopulation)
 		if err != nil {
 			return nil, err
 		}
-		randomBest, err := ChooseBest(randomPopulation)
+		randomBest, err := ChooseBest(state.randomPopulation)
 		if err != nil {
 			return nil, err
 		}
 
 		selectionBest.UnseenRuns, practiceRunners = e.evaluateWorlds(selectionBest.Genome, manifest.UnseenWorlds, "selection")
-		selectionReport.EvaluationCount += len(selectionBest.UnseenRuns)
-		selectionReport.RunnerCalls += practiceRunners
+		state.selectionReport.EvaluationCount += len(selectionBest.UnseenRuns)
+		state.selectionReport.RunnerCalls += practiceRunners
 		selectionBest.UnseenMean = MeanScore(selectionBest.UnseenRuns)
 		randomBest.UnseenRuns, practiceRunners = e.evaluateWorlds(randomBest.Genome, manifest.UnseenWorlds, "random-parents")
-		randomReport.EvaluationCount += len(randomBest.UnseenRuns)
-		randomReport.RunnerCalls += practiceRunners
+		state.randomReport.EvaluationCount += len(randomBest.UnseenRuns)
+		state.randomReport.RunnerCalls += practiceRunners
 		randomBest.UnseenMean = MeanScore(randomBest.UnseenRuns)
 
-		selectionReport.Generations = append(selectionReport.Generations, Generation{
+		state.selectionReport.Generations = append(state.selectionReport.Generations, Generation{
 			Number:     generation,
-			Candidates: cloneCandidates(selectionPopulation),
+			Candidates: cloneCandidates(state.selectionPopulation),
 			Parents:    cloneCandidates(selectionParents),
 			Best:       cloneCandidate(selectionBest),
 			UnseenMean: selectionBest.UnseenMean,
 		})
-		randomReport.Generations = append(randomReport.Generations, Generation{
+		state.randomReport.Generations = append(state.randomReport.Generations, Generation{
 			Number:     generation,
-			Candidates: cloneCandidates(randomPopulation),
+			Candidates: cloneCandidates(state.randomPopulation),
 			Parents:    cloneCandidates(randomParents),
 			Best:       cloneCandidate(randomBest),
 			UnseenMean: randomBest.UnseenMean,
 		})
-		selectionReport.Curve = append(selectionReport.Curve, CurvePoint{
+		state.selectionReport.Curve = append(state.selectionReport.Curve, CurvePoint{
 			Generation:   generation,
 			UnseenMean:   selectionBest.UnseenMean,
 			PracticeMean: selectionBest.PracticeMean,
 			BestLabel:    selectionBest.Genome.Label,
 		})
-		randomReport.Curve = append(randomReport.Curve, CurvePoint{
+		state.randomReport.Curve = append(state.randomReport.Curve, CurvePoint{
 			Generation:   generation,
 			UnseenMean:   randomBest.UnseenMean,
 			PracticeMean: randomBest.PracticeMean,
 			BestLabel:    randomBest.Genome.Label,
 		})
 
-		selectionFlat := Flat30(selectionReport.Curve)
-		randomFlat := Flat30(randomReport.Curve)
+		terminal := false
+		selectionFlat := Flat30(state.selectionReport.Curve)
+		randomFlat := Flat30(state.randomReport.Curve)
 		if selectionFlat || randomFlat {
-			stopReason = "flat-30"
+			state.stopReason = "flat-30"
+			terminal = true
 			switch {
 			case selectionFlat && randomFlat:
-				stopArm = "both"
+				state.stopArm = "both"
 			case selectionFlat:
-				stopArm = "selection"
+				state.stopArm = "selection"
 			default:
-				stopArm = "random-parents"
+				state.stopArm = "random-parents"
 			}
+		} else if generation == manifest.MaxGenerations {
+			state.stopReason = "generation-budget"
+			terminal = true
+		}
+		if terminal {
+			setArmStopReasons(&state.selectionReport, &state.randomReport, state.stopReason)
+			state.terminal = true
+		}
+		var nextSelection, nextRandom []Candidate
+		if !terminal {
+			nextSelection, err = Breed(selectionParents, manifest.Population, manifest.ChildrenPerParent, manifest.MutationEvents, generation+1, e.inheritGrownLinks, state.selectionMutation)
+			if err != nil {
+				return nil, err
+			}
+			nextRandom, err = Breed(randomParents, manifest.Population, manifest.ChildrenPerParent, manifest.MutationEvents, generation+1, e.inheritGrownLinks, state.randomMutation)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if checkpointPath != "" {
+			checkpoint := makeCheckpoint(manifest, e.ancestor, e.inheritGrownLinks, state, nextSelection, nextRandom)
+			if err := e.writeCheckpoint(checkpointPath, checkpoint); err != nil {
+				return nil, fmt.Errorf("checkpoint generation %d: %w", generation, err)
+			}
+		}
+		if terminal {
 			break
 		}
-		if generation == manifest.MaxGenerations {
-			stopReason = "generation-budget"
-			break
+		if pauseAfter > 0 && generation == pauseAfter {
+			return e.reportFromState(manifest, state), nil
 		}
-		selectionPopulation, err = Breed(selectionParents, manifest.Population, manifest.ChildrenPerParent, manifest.MutationEvents, generation+1, e.inheritGrownLinks, selectionMutation)
-		if err != nil {
-			return nil, err
-		}
-		randomPopulation, err = Breed(randomParents, manifest.Population, manifest.ChildrenPerParent, manifest.MutationEvents, generation+1, e.inheritGrownLinks, randomMutation)
-		if err != nil {
-			return nil, err
-		}
+		state.selectionPopulation = nextSelection
+		state.randomPopulation = nextRandom
 	}
-	if stopReason == "" {
-		stopReason = "generation-budget"
+	if state.stopReason == "" {
+		state.stopReason = "generation-budget"
 	}
-	selectionReport.StopReason = stopReason
-	randomReport.StopReason = stopReason
-	if stopReason == "flat-30" {
-		if !Flat30(selectionReport.Curve) {
-			selectionReport.StopReason = "matched-early-stop"
-		}
-		if !Flat30(randomReport.Curve) {
-			randomReport.StopReason = "matched-early-stop"
-		}
-	}
+	setArmStopReasons(&state.selectionReport, &state.randomReport, state.stopReason)
+	state.terminal = true
+	return e.reportFromState(manifest, state), nil
+}
+
+func (e *Engine) reportFromState(manifest Manifest, state *checkpointRunState) *Report {
 	return &Report{
-		Manifest:          manifest,
+		Manifest:          manifest.Clone(),
 		Ancestor:          e.ancestor.Clone(),
 		InheritGrownLinks: e.inheritGrownLinks,
-		Selection:         selectionReport,
-		RandomParents:     randomReport,
-		StopGeneration:    lastGeneration,
-		StopReason:        stopReason,
-		StopArm:           stopArm,
-	}, nil
+		Selection:         cloneArmReport(state.selectionReport),
+		RandomParents:     cloneArmReport(state.randomReport),
+		StopGeneration:    state.lastGeneration,
+		StopReason:        state.stopReason,
+		StopArm:           state.stopArm,
+	}
+}
+
+func setArmStopReasons(selection, randomParents *ArmReport, stopReason string) {
+	selection.StopReason = stopReason
+	randomParents.StopReason = stopReason
+	if stopReason == "flat-30" {
+		if !Flat30(selection.Curve) {
+			selection.StopReason = "matched-early-stop"
+		}
+		if !Flat30(randomParents.Curve) {
+			randomParents.StopReason = "matched-early-stop"
+		}
+	}
 }
 
 func (e *Engine) evaluatePopulation(population []Candidate, worlds []WorldSpec, arm string) (int, int) {
