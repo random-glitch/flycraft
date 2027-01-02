@@ -12,7 +12,7 @@ import (
 )
 
 func renderPage() ([]byte, error) {
-	placeholders := []string{"%%FLYVIEW_CSS%%", "%%FLYVIEW_LIVE_JS%%", "%%FLYVIEW_PAGE_JS%%"}
+	placeholders := []string{"%%FLYVIEW_CSS%%", "%%FLYVIEW_LIVE_JS%%", "%%FLYVIEW_GROWTH_JS%%", "%%FLYVIEW_PAGE_JS%%"}
 	for _, placeholder := range placeholders {
 		if !strings.Contains(pageHTML, placeholder) {
 			return nil, fmt.Errorf("flyview: page template is missing %s", placeholder)
@@ -21,6 +21,7 @@ func renderPage() ([]byte, error) {
 	page := strings.NewReplacer(
 		"%%FLYVIEW_CSS%%", pageCSS,
 		"%%FLYVIEW_LIVE_JS%%", liveJS,
+		"%%FLYVIEW_GROWTH_JS%%", growthJS,
 		"%%FLYVIEW_PAGE_JS%%", pageJS,
 	).Replace(pageHTML)
 	return []byte(page), nil
@@ -68,6 +69,8 @@ func (h *Hub) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		h.serveStream(writer, request, tickStream)
 	case "/frames", "/api/frames":
 		h.serveStream(writer, request, frameStream)
+	case "/growth", "/api/growth":
+		h.serveStream(writer, request, growthStream)
 	default:
 		http.NotFound(writer, request)
 	}

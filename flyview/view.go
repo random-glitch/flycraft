@@ -100,10 +100,13 @@ type Config struct {
 type Metrics struct {
 	PublishedTicks      uint64 `json:"published_ticks"`
 	PublishedFrames     uint64 `json:"published_frames"`
+	PublishedGrowth     uint64 `json:"published_growth"`
 	DroppedOldestTicks  uint64 `json:"dropped_oldest_ticks"`
 	DroppedOldestFrames uint64 `json:"dropped_oldest_frames"`
+	DroppedOldestGrowth uint64 `json:"dropped_oldest_growth"`
 	MalformedTicks      uint64 `json:"malformed_ticks"`
 	MalformedFrames     uint64 `json:"malformed_frames"`
+	MalformedGrowth     uint64 `json:"malformed_growth"`
 	SequenceGaps        uint64 `json:"sequence_gaps"`
 	SlowConsumers       uint64 `json:"slow_consumers"`
 	SourceFailures      uint64 `json:"source_failures"`
@@ -111,15 +114,18 @@ type Metrics struct {
 }
 
 type Snapshot struct {
-	Readout      []ReadoutCell `json:"readout"`
-	Groups       [][]uint32    `json:"groups"`
-	Generation   uint64        `json:"generation"`
-	Tick         *Tick         `json:"tick,omitempty"`
-	Frame        *GameFrame    `json:"frame,omitempty"`
-	ReplayTicks  []Tick        `json:"replay_ticks"`
-	ReplayFrames []GameFrame   `json:"replay_frames"`
-	Metrics      Metrics       `json:"metrics"`
-	Closed       bool          `json:"closed"`
+	Readout          []ReadoutCell      `json:"readout"`
+	Groups           [][]uint32         `json:"groups"`
+	Generation       uint64             `json:"generation"`
+	GrowthGeneration uint64             `json:"growth_generation"`
+	Tick             *Tick              `json:"tick,omitempty"`
+	Frame            *GameFrame         `json:"frame,omitempty"`
+	Growth           *GrowthAuditEvent  `json:"growth,omitempty"`
+	ReplayTicks      []Tick             `json:"replay_ticks"`
+	ReplayFrames     []GameFrame        `json:"replay_frames"`
+	ReplayGrowth     []GrowthAuditEvent `json:"replay_growth"`
+	Metrics          Metrics            `json:"metrics"`
+	Closed           bool               `json:"closed"`
 }
 
 type ValidationError struct {
@@ -136,12 +142,14 @@ type streamKind int
 const (
 	tickStream streamKind = iota
 	frameStream
+	growthStream
 )
 
 type streamEvent struct {
-	wire  []byte
-	tick  *Tick
-	frame *GameFrame
+	wire   []byte
+	tick   *Tick
+	frame  *GameFrame
+	growth *GrowthAuditEvent
 }
 
 type subscriber struct {
@@ -156,22 +164,27 @@ type Hub struct {
 	config Config
 	page   []byte
 
-	mu          sync.Mutex
-	subscribers map[uint64]*subscriber
-	nextClient  uint64
-	tickEvents  []streamEvent
-	frameEvents []streamEvent
-	latestTick  *Tick
-	latestFrame *GameFrame
-	lastTick    uint64
-	lastFrame   uint64
-	generation  uint64
-	haveTick    bool
-	haveFrame   bool
-	metrics     Metrics
-	closed      bool
-	done        chan struct{}
-	closeOnce   sync.Once
+	mu               sync.Mutex
+	subscribers      map[uint64]*subscriber
+	nextClient       uint64
+	tickEvents       []streamEvent
+	frameEvents      []streamEvent
+	growthEvents     []streamEvent
+	latestTick       *Tick
+	latestFrame      *GameFrame
+	latestGrowth     *GrowthAuditEvent
+	lastTick         uint64
+	lastFrame        uint64
+	lastGrowth       uint64
+	generation       uint64
+	growthGeneration uint64
+	haveTick         bool
+	haveFrame        bool
+	haveGrowth       bool
+	metrics          Metrics
+	closed           bool
+	done             chan struct{}
+	closeOnce        sync.Once
 }
 
 func New(config Config) (*Hub, error) {
@@ -495,20 +508,34 @@ func (h *Hub) enqueueLocked(sub *subscriber, wire []byte) {
 
 func (h *Hub) appendEventLocked(kind streamKind, event streamEvent) {
 	events := &h.tickEvents
-	if kind == frameStream {
+	switch kind {
+	case frameStream:
 		events = &h.frameEvents
+	case growthStream:
+		events = &h.growthEvents
 	}
 	if len(*events) >= h.config.ReplayLimit {
 		copy(*events, (*events)[1:])
 		(*events)[len(*events)-1] = event
-		if kind == tickStream {
+		switch kind {
+		case tickStream:
 			h.metrics.DroppedOldestTicks++
-		} else {
+		case frameStream:
 			h.metrics.DroppedOldestFrames++
+		case growthStream:
+			h.metrics.DroppedOldestGrowth++
 		}
 		return
 	}
 	*events = append(*events, event)
+}
+
+func (h *Hub) broadcastLocked(kind streamKind, wire []byte) {
+	for _, sub := range h.subscribers {
+		if sub.kind == kind {
+			h.enqueueLocked(sub, wire)
+		}
+	}
 }
 
 func (h *Hub) emitLocked(kind streamKind, name string, payload any, tick *Tick, frame *GameFrame) {
@@ -518,22 +545,33 @@ func (h *Hub) emitLocked(kind streamKind, name string, payload any, tick *Tick, 
 	}
 	event := streamEvent{wire: wire, tick: tick, frame: frame}
 	h.appendEventLocked(kind, event)
-	for _, sub := range h.subscribers {
-		if sub.kind == kind {
-			h.enqueueLocked(sub, wire)
-		}
+	h.broadcastLocked(kind, wire)
+}
+
+func (h *Hub) emitGrowthLocked(name string, payload any, event *GrowthAuditEvent, replay bool) {
+	wire, err := sseWire(name, payload)
+	if err != nil {
+		return
 	}
+	if replay {
+		h.appendEventLocked(growthStream, streamEvent{wire: wire, growth: event})
+	}
+	h.broadcastLocked(growthStream, wire)
 }
 
 func (h *Hub) reportMalformedLocked(kind streamKind, sequence uint64, err error) {
-	if kind == tickStream {
-		h.metrics.MalformedTicks++
-	} else {
-		h.metrics.MalformedFrames++
-	}
 	stream := "tick"
-	if kind == frameStream {
+	switch kind {
+	case tickStream:
+		h.metrics.MalformedTicks++
+	case frameStream:
+		h.metrics.MalformedFrames++
 		stream = "frame"
+	case growthStream:
+		h.metrics.MalformedGrowth++
+		stream = "growth"
+		h.emitGrowthLocked("error", errorEvent{Stream: stream, Sequence: sequence, Error: err.Error()}, nil, false)
+		return
 	}
 	h.emitLocked(kind, "error", errorEvent{Stream: stream, Sequence: sequence, Error: err.Error()}, nil, nil)
 }
@@ -662,6 +700,12 @@ func (h *Hub) reportSourceFailure(stream string, sourceErr error) {
 	kind := tickStream
 	if stream == "frame" {
 		kind = frameStream
+	} else if stream == "growth" {
+		kind = growthStream
+	}
+	if kind == growthStream {
+		h.emitGrowthLocked("error", errorEvent{Stream: stream, Error: sourceErr.Error()}, nil, false)
+		return
 	}
 	h.emitLocked(kind, "error", errorEvent{Stream: stream, Error: sourceErr.Error()}, nil, nil)
 }
@@ -699,8 +743,11 @@ func (h *Hub) subscribe(kind streamKind) *subscriber {
 		return sub
 	}
 	events := h.tickEvents
-	if kind == frameStream {
+	switch kind {
+	case frameStream:
 		events = h.frameEvents
+	case growthStream:
+		events = h.growthEvents
 	}
 	for _, event := range events {
 		h.enqueueLocked(sub, event.wire)
@@ -729,6 +776,7 @@ func (h *Hub) Snapshot() Snapshot {
 	defer h.mu.Unlock()
 	snapshot := Snapshot{
 		Readout: cloneReadout(h.config.Readout), Groups: cloneGroups(h.config.Groups), Generation: h.generation,
+		GrowthGeneration: h.growthGeneration, ReplayGrowth: []GrowthAuditEvent{},
 		Metrics: h.metrics, Closed: h.closed,
 	}
 	snapshot.Metrics.ActiveClients = len(h.subscribers)
@@ -740,6 +788,10 @@ func (h *Hub) Snapshot() Snapshot {
 		frame := cloneFrame(*h.latestFrame)
 		snapshot.Frame = &frame
 	}
+	if h.latestGrowth != nil {
+		event := cloneGrowthAuditEvent(*h.latestGrowth)
+		snapshot.Growth = &event
+	}
 	for _, event := range h.tickEvents {
 		if event.tick != nil {
 			snapshot.ReplayTicks = append(snapshot.ReplayTicks, cloneTick(*event.tick))
@@ -750,6 +802,11 @@ func (h *Hub) Snapshot() Snapshot {
 			snapshot.ReplayFrames = append(snapshot.ReplayFrames, cloneFrame(*event.frame))
 		}
 	}
+	for _, event := range h.growthEvents {
+		if event.growth != nil {
+			snapshot.ReplayGrowth = append(snapshot.ReplayGrowth, cloneGrowthAuditEvent(*event.growth))
+		}
+	}
 	return snapshot
 }
 
@@ -758,13 +815,21 @@ type sourceOutcome struct {
 	err    error
 }
 
-func (h *Hub) Run(ctx context.Context, ticks TickSource, frames GameFrameSource) {
+func (h *Hub) Run(ctx context.Context, ticks TickSource, frames GameFrameSource, growthSources ...GrowthAuditSource) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if len(growthSources) > 1 {
+		h.Close(fmt.Errorf("flyview: multiple growth sources supplied"))
+		return
+	}
+	var growth GrowthAuditSource
+	if len(growthSources) == 1 {
+		growth = growthSources[0]
+	}
 	runContext, cancel := context.WithCancel(ctx)
 	defer cancel()
-	outcomes := make(chan sourceOutcome, 2)
+	outcomes := make(chan sourceOutcome, 3)
 	var workers sync.WaitGroup
 	remaining := 0
 	if ticks != nil {
@@ -781,6 +846,14 @@ func (h *Hub) Run(ctx context.Context, ticks TickSource, frames GameFrameSource)
 		go func() {
 			defer workers.Done()
 			h.pumpFrames(runContext, frames, outcomes)
+		}()
+	}
+	if growth != nil {
+		remaining++
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			h.pumpGrowth(runContext, growth, outcomes)
 		}()
 	}
 	if remaining == 0 {

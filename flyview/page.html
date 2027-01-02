@@ -22,8 +22,14 @@
       <div class="pane-heading"><p class="eyebrow">READOUT</p><h2 id="brain-heading">Brain</h2></div>
       <div id="brain-cells" class="cells"></div>
     </section>
+    <section id="growth-pane" class="pane growth-pane" aria-labelledby="growth-heading">
+      <div class="pane-heading"><p class="eyebrow">SYNTHETIC AUDIT</p><h2 id="growth-heading">Growth</h2></div>
+      <p id="growth-status" class="state">No growth audit events yet.</p>
+      <ol id="growth-events" class="growth-events"></ol>
+    </section>
   </main>
   <script>%%FLYVIEW_LIVE_JS%%</script>
+  <script>%%FLYVIEW_GROWTH_JS%%</script>
   <script>%%FLYVIEW_PAGE_JS%%</script>
 </body>
 </html>
