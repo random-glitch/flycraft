@@ -14,7 +14,7 @@ pathfinder: the brain picks what to go for, when to bite and when to run.
 | Whole brain on the FPGA, 1.88x real time while learning | Done, in `fly-brain-fpga` |
 | Tests of which real circuits could drive a player | Done, results below |
 | Software copy of the brain in Go | Done, matches the card's reference runs spike for spike |
-| Minecraft player in Go | In progress: walking, jumping, climbing and swimming match the game's rules; it walks on a real server; digging, hitting, eating and crafting are next |
+| Minecraft player in Go | In progress: walking and commanded digging, hitting, eating, placing and crafting pass real-server checks; no brain is attached |
 | Live brain service, on the card or in software | Done: identical answers, and 12,000 game-speed ticks all inside 50 ms ([docs/flyd.md](docs/flyd.md)) |
 | Repeat the wiring tests with more seeds and 10 shuffled brains | In progress |
 | Connect the brain to the player | After that |
@@ -119,6 +119,7 @@ points to a packed copy of the FlyWire data.
 | `world/` | The blocks around the player: shape, grip and water |
 | `player/` | Joins a Minecraft server and carries out key presses |
 | `cmd/walkabout/` | A random walk that tests the player with no brain attached |
+| `cmd/handcheck/` | Real-server checks of commanded hands and cleanup |
 | `docs/` | Engine and movement rules, and wiring test results |
 | `probes/` | Python scripts behind the wiring tests |
 | `tools/` | Makes the test data |

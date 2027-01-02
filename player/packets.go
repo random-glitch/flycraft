@@ -41,6 +41,8 @@ func (s *Session) handleLocked(p pk.Packet) error {
 		return s.spawnFromClientLocked()
 	case packetid.ClientboundPlayerPosition:
 		return s.playerPositionLocked(p)
+	case packetid.ClientboundTeleportEntity:
+		return s.teleportEntityLocked(p)
 	case packetid.ClientboundSetEntityMotion:
 		return s.entityMotionLocked(p)
 	case packetid.ClientboundExplode:
@@ -54,6 +56,7 @@ func (s *Session) handleLocked(p pk.Packet) error {
 			return err
 		}
 		s.world.SetState(pos.X, pos.Y, pos.Z, int(state))
+		s.opBlockLocked(pos, int(state))
 	case packetid.ClientboundSectionBlocksUpdate:
 		return s.sectionBlocksLocked(p)
 	case packetid.ClientboundLevelChunkWithLight:
@@ -76,8 +79,89 @@ func (s *Session) handleLocked(p pk.Packet) error {
 		if err := p.Scan(&reason); err != nil {
 			return err
 		}
+		s.disconnected = true
+		s.kickReason = reason.String()
+		s.opDisconnectLocked()
 		return bot.DisconnectErr(reason)
+	case packetid.ClientboundAddEntity:
+		return s.addEntityLocked(p)
+	case packetid.ClientboundRemoveEntities:
+		return s.removeEntitiesLocked(p)
+	case packetid.ClientboundMoveEntityPos:
+		return s.moveEntityPosLocked(p)
+	case packetid.ClientboundMoveEntityPosRot:
+		return s.moveEntityPosRotLocked(p)
+	case packetid.ClientboundMoveEntityRot:
+		return s.moveEntityRotLocked(p)
+	case packetid.ClientboundSetEntityData:
+		return s.setEntityDataLocked(p)
+	case packetid.ClientboundSetCarriedItem:
+		return s.setCarriedItemLocked(p)
+	case packetid.ClientboundContainerSetContent:
+		return s.containerSetContentLocked(p)
+	case packetid.ClientboundContainerSetSlot:
+		return s.containerSetSlotLocked(p)
+	case packetid.ClientboundContainerClose:
+		return s.containerCloseLocked(p)
+	case packetid.ClientboundOpenScreen:
+		return s.openScreenLocked(p)
+	case packetid.ClientboundBlockChangedAck:
+		return s.blockChangedAckLocked(p)
 	}
+	return nil
+}
+
+// setCarriedItemLocked follows the server's hotbar selection.
+func (s *Session) setCarriedItemLocked(p pk.Packet) error {
+	var slot pk.Byte
+	if err := p.Scan(&slot); err != nil {
+		return err
+	}
+	if slot >= 0 && slot <= localHotbarMax {
+		s.hotbar = int(slot)
+	}
+	return nil
+}
+
+func (s *Session) containerCloseLocked(p pk.Packet) error {
+	var windowID pk.Byte
+	if err := p.Scan(&windowID); err != nil {
+		return err
+	}
+	if int(windowID) == s.windowID {
+		s.windowID = 0
+		s.windowState = 0
+		s.windowReady = false
+		s.grid = [9]*Item{}
+		s.result = nil
+	}
+	s.signalLocked()
+	return nil
+}
+
+func (s *Session) openScreenLocked(p pk.Packet) error {
+	var windowID pk.VarInt
+	var menuType pk.VarInt
+	// The title (a chat component) is display-only; skip its bytes rather
+	// than decode them, so a malformed component cannot block the window.
+	if err := p.Scan(&windowID, &menuType); err != nil {
+		return err
+	}
+	s.windowID = int(windowID)
+	s.windowState = 0
+	s.windowReady = false
+	s.grid = [9]*Item{}
+	s.result = nil
+	s.signalLocked()
+	return nil
+}
+
+func (s *Session) blockChangedAckLocked(p pk.Packet) error {
+	var seq pk.VarInt
+	if err := p.Scan(&seq); err != nil {
+		return err
+	}
+	s.opAckLocked(int32(seq))
 	return nil
 }
 
@@ -144,6 +228,26 @@ func (s *Session) playerPositionLocked(p pk.Packet) error {
 	return nil
 }
 
+func (s *Session) teleportEntityLocked(p pk.Packet) error {
+	var entityID pk.VarInt
+	var x, y, z pk.Double
+	var yaw, pitch pk.Byte
+	var onGround pk.Boolean
+	if err := p.Scan(&entityID, &x, &y, &z, &yaw, &pitch, &onGround); err != nil {
+		return err
+	}
+	if int32(entityID) == s.entity {
+		return nil
+	}
+	e, ok := s.entities[int32(entityID)]
+	if !ok {
+		return nil
+	}
+	e.pos = [3]float64{float64(x), float64(y), float64(z)}
+	s.entities[int32(entityID)] = e
+	return nil
+}
+
 func (s *Session) entityMotionLocked(p pk.Packet) error {
 	var id pk.VarInt
 	var x, y, z pk.Short
@@ -152,8 +256,9 @@ func (s *Session) entityMotionLocked(p pk.Packet) error {
 	}
 	if int32(id) == s.entity {
 		s.mover.Vel = [3]float64{float64(x) / 8000, float64(y) / 8000, float64(z) / 8000}
+		return nil
 	}
-	return nil
+	return s.entityMotionOtherLocked(p)
 }
 
 // explodeBlock is the three unsigned bytes between the explosion's block count and its velocity push.
@@ -187,6 +292,7 @@ func (s *Session) setHealthLocked(p pk.Packet) error {
 	s.health, s.food = float64(health), int(food)
 	if health <= 0 {
 		s.alive = false
+		s.opDeathLocked()
 		if !s.deathReported {
 			s.deathReported = true
 			s.deaths++
@@ -209,11 +315,14 @@ func (s *Session) sectionBlocksLocked(p pk.Packet) error {
 	y := signedSection(uint64(packed), 0, 20)
 	for _, change := range changes {
 		v := int64(change)
-		state := v >> 12
-		localX := (v >> 8) & 15
-		localZ := (v >> 4) & 15
-		localY := v & 15
-		s.world.SetState(int(x)*16+int(localX), int(y)*16+int(localY), int(z)*16+int(localZ), int(state))
+		state := int(v >> 12)
+		pos := pk.Position{
+			X: int(x)*16 + int((v>>8)&15),
+			Y: int(y)*16 + int(v&15),
+			Z: int(z)*16 + int((v>>4)&15),
+		}
+		s.world.SetState(pos.X, pos.Y, pos.Z, state)
+		s.opBlockLocked(pos, state)
 	}
 	return nil
 }

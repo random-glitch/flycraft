@@ -27,6 +27,7 @@ func run() error {
 	seed := flag.Int64("seed", time.Now().UnixNano(), "seed for the random choices")
 	serverFlag := flag.String("server", "", "server address (overrides FLYCRAFT_SERVER and the config file)")
 	flag.Parse()
+	fmt.Printf("seed %d\n", *seed)
 
 	addr, err := serverAddress(*serverFlag)
 	if err != nil {
