@@ -182,6 +182,21 @@ func TestLiveCheckAcceptsThreeTicksAndExpectedCount(t *testing.T) {
 	}
 }
 
+func TestLiveCheckAcceptsSoftwareAndCardBrainKinds(t *testing.T) {
+	for _, kind := range []string{"software", "card"} {
+		t.Run(kind, func(t *testing.T) {
+			recording := validLiveCheckRecording(t, 1)
+			recording.Header.Brain = kind
+			path := filepath.Join(t.TempDir(), "brain-kind.jsonl.gz")
+			writeLiveCheckRecording(t, path, recording)
+			code, output, errorOutput := runLiveCheck(t, path)
+			if code != 0 || output != "live recording ticks: 1\nmismatches: 0\n" {
+				t.Fatalf("code=%d stdout=%s stderr=%s", code, output, errorOutput)
+			}
+		})
+	}
+}
+
 func TestLiveCheckRejectsRecordingAndHeaderProblems(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -221,6 +236,15 @@ func TestLiveCheckRejectsRecordingAndHeaderProblems(t *testing.T) {
 		{name: "readout_count_mismatch", mutate: func(recording *record.Recording) {
 			recording.Header.ReadoutCells++
 		}, want: "readout_cells", wantMismatches: 1},
+		{name: "empty_brain_kind", mutate: func(recording *record.Recording) {
+			recording.Header.Brain = ""
+		}, want: "header: brain:", wantMismatches: 1},
+		{name: "live_brain_kind", mutate: func(recording *record.Recording) {
+			recording.Header.Brain = "live"
+		}, want: "header: brain:", wantMismatches: 1},
+		{name: "unknown_brain_kind", mutate: func(recording *record.Recording) {
+			recording.Header.Brain = "unknown"
+		}, want: "header: brain:", wantMismatches: 1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

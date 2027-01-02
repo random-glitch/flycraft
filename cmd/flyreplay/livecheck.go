@@ -157,6 +157,9 @@ func checkLiveRecording(recording *record.Recording, expectedTicks int, output i
 
 func validateLiveHeader(header record.Header) []liveIssue {
 	var issues []liveIssue
+	if header.Brain != "software" && header.Brain != "card" {
+		issues = append(issues, liveIssuef("brain", "got %q, want %q or %q", header.Brain, "software", "card"))
+	}
 	if header.InputGroups != flyclient.MaxGroups || len(header.Groups) != flyclient.MaxGroups {
 		issues = append(issues, liveIssuef("input_groups", "got input_groups=%d and groups=%d, want %d", header.InputGroups, len(header.Groups), flyclient.MaxGroups))
 	}
