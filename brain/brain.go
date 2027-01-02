@@ -4,6 +4,7 @@ package brain
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/bits"
 	"os"
@@ -13,8 +14,10 @@ import (
 	"sync/atomic"
 )
 
-// Groups is the number of stimulus group ids. Group 0 means "not stimulated".
-const Groups = 8
+// Groups is the number of stimulus group ids. A group is driven only when its
+// rate is non-zero; with the default zero rates, group 0 is the unstimulated
+// catch-all used by older bundles.
+const Groups = 32
 
 const (
 	delaySteps      = 18
@@ -316,6 +319,13 @@ func loadBundle(dir string) (*Brain, error) {
 	if err != nil {
 		return nil, err
 	}
+	// stim_rows_hi.bin is optional for old bundles.  When present it carries
+	// bits 3..4 of every group id, two bits per neuron lane.
+	stimHiRaw, hiErr := readBundleFile(dir, "stim_rows_hi.bin")
+	haveStimHi := hiErr == nil
+	if hiErr != nil && !errors.Is(hiErr, os.ErrNotExist) {
+		return nil, hiErr
+	}
 	pptrRaw, err := readBundleFile(dir, "pptr.bin")
 	if err != nil {
 		return nil, err
@@ -359,6 +369,9 @@ func loadBundle(dir string) (*Brain, error) {
 	}
 	if len(stimRaw) != stimRows*8 {
 		return nil, fmt.Errorf("stim_rows.bin: size %d does not match neuron count", len(stimRaw))
+	}
+	if haveStimHi && len(stimHiRaw) != stimRows*4 {
+		return nil, fmt.Errorf("stim_rows_hi.bin: size %d does not match neuron count", len(stimHiRaw))
 	}
 
 	nBeats := len(ddrRaw) / 64
@@ -469,7 +482,12 @@ func loadBundle(dir string) (*Brain, error) {
 		row := i / 16
 		lane := i % 16
 		word := binary.LittleEndian.Uint32(stimRaw[(row*2+lane/8)*4:])
-		groups[i] = uint8((word >> uint((lane%8)*3)) & 7)
+		group := uint8((word >> uint((lane%8)*3)) & 7)
+		if haveStimHi {
+			hi := binary.LittleEndian.Uint32(stimHiRaw[row*4:])
+			group |= uint8((hi>>uint(lane*2))&3) << 3
+		}
+		groups[i] = group
 	}
 
 	b := &Brain{
@@ -515,7 +533,7 @@ func (b *Brain) refreshStim() {
 		end := min(start+16, b.n)
 		for i := start; i < end; i++ {
 			group := b.groups[i]
-			if group != 0 && b.rates[group] != 0 {
+			if b.rates[group] != 0 {
 				mask |= uint16(1) << uint(i-start)
 			}
 		}
@@ -545,9 +563,11 @@ func (b *Brain) Clone() *Brain {
 // N is the number of neurons.
 func (b *Brain) N() int { return b.n }
 
-// SetRate sets a group's chance of firing per step, out of 1<<24. Zero makes its cells ordinary again.
+// SetRate sets a group's chance of firing per step, out of 1<<24. Zero makes
+// its cells ordinary again. Group zero is a real input when its rate is non-zero;
+// older bundles simply leave that rate at zero.
 func (b *Brain) SetRate(group int, prob uint32) {
-	if group < 1 || group >= Groups {
+	if group < 0 || group >= Groups {
 		return
 	}
 	b.rates[group] = prob
@@ -555,6 +575,38 @@ func (b *Brain) SetRate(group int, prob uint32) {
 	for i := range b.activeMask {
 		b.activeMask[i] = 0xffff
 	}
+}
+
+// SetInputGroups assigns cells to the 32 stimulus inputs. Cells omitted from
+// every list remain in group zero, matching the bundle representation. A cell
+// may occur in only one list. The new table is copied, so clones remain
+// independent; rates and the living state are preserved.
+func (b *Brain) SetInputGroups(inputGroups [][]uint32) error {
+	if len(inputGroups) != Groups {
+		return fmt.Errorf("got %d input groups, want %d", len(inputGroups), Groups)
+	}
+	// updateBlocks reads a full 16-cell block, including padding in the final
+	// block when the wiring size is not a multiple of 16.
+	next := make([]uint8, (b.n+15)&^15)
+	assigned := make([]bool, b.n)
+	for group, cells := range inputGroups {
+		for _, id := range cells {
+			if uint64(id) >= uint64(b.n) {
+				return fmt.Errorf("input %d: cell %d is out of range", group, id)
+			}
+			if assigned[id] {
+				return fmt.Errorf("cell %d occurs in more than one input", id)
+			}
+			assigned[id] = true
+			next[id] = uint8(group)
+		}
+	}
+	b.groups = next
+	b.refreshStim()
+	for i := range b.activeMask {
+		b.activeMask[i] = 0xffff
+	}
+	return nil
 }
 
 // Reset puts every cell to rest and clears the step number, spikes in flight, counts and stats.
@@ -636,9 +688,27 @@ func (b *Brain) Stats() Stats {
 
 // Learn applies one learning update using the current Counts.
 func (b *Brain) Learn(p LearnParams) {
+	b.learn(p, false)
+}
+
+// LearnWrapped is Learn with the card's 16-bit per-cell count semantics. The
+// live service uses it so a long interval without LEARN has the same result on
+// the card and in software; ordinary callers should keep using Learn.
+func (b *Brain) LearnWrapped(p LearnParams) {
+	b.learn(p, true)
+}
+
+func (b *Brain) learn(p LearnParams, wrapped bool) {
+	count := func(id uint32) int64 {
+		n := b.counts[id]
+		if wrapped {
+			n = uint32(uint16(n))
+		}
+		return int64(n)
+	}
 	var dans int64
 	for _, id := range b.dan {
-		dans += int64(b.counts[id])
+		dans += count(id)
 	}
 	for i, link := range b.plastic {
 		w := b.weights[i]
@@ -648,8 +718,7 @@ func (b *Brain) Learn(p LearnParams) {
 			if p.Shuffle {
 				cell = link.shuffled
 			}
-			count := int64(b.counts[cell])
-			w -= round(count*dans*w0*p.KDep, 30)
+			w -= round(count(cell)*dans*w0*p.KDep, 30)
 		}
 		minimum := round(w0*6554, 16)
 		if w < minimum {
