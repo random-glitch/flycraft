@@ -2,20 +2,23 @@
 
 ## Card and `flysim` over 10 minutes of recorded game input
 
-This run was not performed here. This machine has no FPGA card or home network. The existing external fixed-seed JSONL proof
-in `docs/flyd.md` is not a recording of live game input and does not close the open `PLAN.md` item.
+This run was not performed here. Card access is available to the lead, but no qualifying run has been made. The external
+fixed-seed JSONL proofs in `docs/flyd.md` used recorded service input, not actual game input, and do not close the open
+`PLAN.md` Stage 2 item.
 
 ### Required hardware and inputs
 
 - A Linux host with the Phase 4 `fly-brain` chip image already loaded and read/write access to its PCIe BAR0 `resource0`.
   `flyd` does not program flash. Non-Linux PCIe access is unsupported.
-- The packed wiring bundle on the service host, Go, and a second networked machine for the timing client.
-- `RECORDING`: one gzip `record/` file made from actual game input, from the card, with 12,000 ticks of 500 steps, no lost
-  ticks and no cut ending. Keep the recording, bundle, cell lists, listener addresses and resource path outside the repo.
+- The wiring bundle directory on the service host, Go, and a second networked machine for the timing client.
+- `RECORDING`: one gzip `record/` file made from actual game input while the card service is running, with 12,000 ticks of
+  500 steps, no lost ticks and no cut ending. Keep the recording, bundle, cell lists, listener addresses and resource path
+  outside the repo.
 
-The current checkout has no executable live-Minecraft recording adapter, so hardware alone cannot produce `RECORDING`. That
-software adapter is still needed. The commands below are the exact run once a qualifying recording exists; they do not claim
-that the recording can currently be produced by `flybody`.
+The current landed checkout has no live-Minecraft recording adapter. Offline adapter drafts are not landed evidence and have
+not produced a qualifying real-server/card recording. Hardware alone cannot produce `RECORDING` until a validated adapter is
+landed. The commands below are the exact future run once a qualifying recording exists; they do not claim that a draft can
+currently produce it.
 
 Set `BUILD_DIR`, `BUNDLE`, `RESOURCE`, `SIM_LISTEN`, `CARD_LISTEN` and `RECORDING` locally. `CARD_LISTEN` must be reachable
 from the second machine. Run these commands from the checkout root on the service host:
@@ -24,10 +27,11 @@ from the second machine. Run these commands from the checkout root on the servic
 BUILD_DIR="$(mktemp -d)"
 go build -o "$BUILD_DIR/flyd" ./cmd/flyd
 go build -o "$BUILD_DIR/flyreplay" ./cmd/flyreplay
+"$BUILD_DIR/flyreplay" livecheck "$RECORDING" -ticks 12000
 "$BUILD_DIR/flyreplay" info "$RECORDING"
 ```
 
-The `info` output must include:
+The `livecheck` output must include `live recording ticks: 12000` and `mismatches: 0`. The `info` output must include:
 
 ```text
 ticks: 12000
@@ -35,6 +39,8 @@ time covered: 10m0s
 cut: false
 lost ticks: 0
 ```
+
+These are structural checks only; separate adapter and service evidence must establish actual game/card provenance.
 
 ### Correctness against the software twin
 
@@ -74,5 +80,5 @@ This takes 10 minutes and sends every request once, in order. Pass means exit st
 request latency, server-reported late answers and schedule overruns, including any miss. Do not retry seeds or discard a run
 after seeing its result.
 
-Return the `info`, `check` and `pace` output and any failure. Do not send or commit the recording, wiring bundle, real cell
-lists, private addresses or machine paths.
+Return the `livecheck`, `info`, `check` and `pace` output and any failure. Do not send or commit the recording, wiring bundle,
+real cell lists, private addresses or machine paths.
