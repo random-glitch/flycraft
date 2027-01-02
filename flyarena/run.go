@@ -49,6 +49,7 @@ type Result struct {
 	Inputs          []body.Input
 	ScheduledEvents []WorldEvent
 	ObservedEvents  []WorldEvent
+	Completed       bool
 }
 
 type Arm struct {
@@ -62,63 +63,13 @@ type Match struct {
 	ScheduleHash uint64
 	TickLimit    int
 	Results      []Result
+	Completed    bool
 }
 
 func Run(scenario Scenario, arm string, controller Controller) (Result, error) {
-	if controller == nil {
-		return Result{}, fmt.Errorf("arm %q has no controller", arm)
-	}
-	if err := scenario.Validate(); err != nil {
-		return Result{}, err
-	}
-	scenario = scenario.Clone()
-	world, err := NewSyntheticWorld(scenario)
+	result, _, err := execute(scenario, arm, AdaptController(controller))
 	if err != nil {
 		return Result{}, err
-	}
-	initialHash, err := scenario.InitialHash()
-	if err != nil {
-		return Result{}, err
-	}
-	scheduleHash, err := scenario.ScheduleHash()
-	if err != nil {
-		return Result{}, err
-	}
-	result := Result{
-		ScenarioSeed:    scenario.Seed,
-		Arm:             arm,
-		InitialHash:     initialHash,
-		ScheduleHash:    scheduleHash,
-		TickLimit:       scenario.TickLimit,
-		ScheduledEvents: cloneEvents(scenario.Events),
-	}
-	mover := scenario.Start
-	died := false
-	for tick := 1; tick <= scenario.TickLimit; tick++ {
-		input := controller.Next()
-		mover.Tick(world, input)
-		result.Inputs = append(result.Inputs, input)
-		result.Score.TicksSurvived = tick
-		for _, event := range scenario.Events {
-			if event.Tick != tick {
-				continue
-			}
-			result.ObservedEvents = append(result.ObservedEvents, event)
-			switch event.Kind {
-			case EventRung:
-				if event.Rung > result.Score.HighestRung {
-					result.Score.HighestRung = event.Rung
-				}
-			case EventDeath:
-				if !died {
-					result.Score.DeathTick = event.Tick
-					died = true
-				}
-			}
-		}
-		if died {
-			break
-		}
 	}
 	return result, nil
 }
@@ -159,6 +110,7 @@ func RunMatched(scenario Scenario, arms []Arm) (Match, error) {
 		}
 		match.Results = append(match.Results, result)
 	}
+	match.Completed = true
 	return match, nil
 }
 
