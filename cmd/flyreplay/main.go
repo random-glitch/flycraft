@@ -21,7 +21,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: flyreplay info FILE | flyreplay check FILE -addr HOST:PORT")
+		fmt.Fprintln(stderr, "usage: flyreplay info FILE | flyreplay check FILE -addr HOST:PORT | flyreplay pace FILE -addr HOST:PORT [-rate TICKS_PER_SECOND]")
 		return 2
 	}
 	switch args[0] {
@@ -42,6 +42,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		code, err := check(path, address, stdout)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		return code
+	case "pace":
+		path, address, rate, err := parsePaceArgs(args[1:])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		code, err := pace(path, address, rate, stdout)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 2
