@@ -2,6 +2,7 @@ package world
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -200,6 +201,67 @@ func TestColumns(t *testing.T) {
 	}
 }
 
+func TestChangeLog(t *testing.T) {
+	w := New(-64)
+	stone := find(t, "stone", nil)
+	w.SetColumn(0, 0, level.EmptyChunk(24))
+	firstRevision := w.Revision()
+	current, first, complete := w.Changes(0, nil)
+	if !complete || current != firstRevision || len(first) != 1 || first[0].Kind != ChangeColumn || first[0].X != 0 || first[0].Z != 0 {
+		t.Fatalf("first changes: current %d, %+v, complete %v", current, first, complete)
+	}
+	_, independent, complete := w.Changes(0, nil)
+	if !complete || !reflect.DeepEqual(first, independent) {
+		t.Fatalf("independent reader got %+v, want %+v", independent, first)
+	}
+	w.SetState(1, -60, 2, stone)
+	secondRevision := w.Revision()
+	w.SetState(1, -60, 2, stone)
+	w.DropColumn(9, 9)
+	if w.Revision() != secondRevision {
+		t.Fatal("no-op writes advanced the revision")
+	}
+	current, blocks, complete := w.Changes(firstRevision, nil)
+	want := Change{Kind: ChangeBlock, X: 1, Y: -60, Z: 2, State: stone}
+	if !complete || current != secondRevision || len(blocks) != 1 || blocks[0] != want {
+		t.Fatalf("block changes: current %d, %+v, complete %v; want %+v", current, blocks, complete, want)
+	}
+	w.DropColumn(0, 0)
+	w.Clear(0)
+	current, all, complete := w.Changes(0, nil)
+	if !complete || current != w.Revision() || len(all) != 4 || all[2].Kind != ChangeColumn || all[3].Kind != ChangeReset {
+		t.Fatalf("all changes: current %d, %+v, complete %v", current, all, complete)
+	}
+	if _, _, complete := w.Changes(current+1, nil); complete {
+		t.Fatal("a cursor beyond the current revision was accepted")
+	}
+}
+
+func TestChangeLogOverflowRequiresFullScan(t *testing.T) {
+	w := New(-64)
+	w.SetColumn(0, 0, level.EmptyChunk(24))
+	cursor := w.Revision()
+	stone := find(t, "stone", nil)
+	for i := 0; i <= changeLogCapacity; i++ {
+		state := 0
+		if i%2 == 0 {
+			state = stone
+		}
+		w.SetState(0, -64, 0, state)
+	}
+	current, _, complete := w.Changes(cursor, nil)
+	if complete || current != w.Revision() {
+		t.Fatalf("overflow returned current %d complete %v", current, complete)
+	}
+	_, recent, complete := w.Changes(current-10, nil)
+	if !complete || len(recent) != 10 || recent[9].Kind != ChangeBlock {
+		t.Fatalf("retained history returned %+v, complete %v", recent, complete)
+	}
+	if _, _, complete := w.Changes(current, nil); !complete {
+		t.Fatal("a current cursor should need no history")
+	}
+}
+
 // Run with -race: the network writes while the body reads.
 func TestReadWhileWriting(t *testing.T) {
 	w := New(-64)
@@ -216,8 +278,18 @@ func TestReadWhileWriting(t *testing.T) {
 	})
 	for i := range 4 {
 		wg.Go(func() {
+			var cursor uint64
+			var pending []Change
 			for n := range 20000 {
 				w.At(n&31, n%300-60, i)
+				w.State(n&31, n%300-60, i)
+				w.Revision()
+				current, changes, complete := w.Changes(cursor, pending[:0])
+				pending = changes
+				if !complete {
+					pending = pending[:0]
+				}
+				cursor = current
 			}
 		})
 	}

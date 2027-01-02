@@ -38,6 +38,8 @@ Messages are JSON objects separated by newlines. A connection must first send a 
 
 - `seed` is the uint32 random seed used by subsequent runs.
 - `groups` contains at most 32 arrays of cell IDs. An object keyed by decimal group number is also accepted. Omitted lists are empty; cells omitted from every list remain in group 0. A cell may occur in only one list, and every ID must be in range.
+
+  **Leave the first list (group 0) empty and its strength at 0.** Every cell you don't list belongs to group 0, so any strength there drives the whole brain: a "left target" put there by mistake fired all 138,639 neurons, about 1 million spikes a tick instead of about 1,100.
 - `readout` (or `cells`) contains at most 64 cell IDs to read each tick.
 - The connected response includes `ok`, the brain size `n`, the seed, and the readout list.
 

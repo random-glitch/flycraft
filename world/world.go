@@ -8,16 +8,84 @@ import (
 	"github.com/random-glitch/flycraft/body"
 )
 
+type ChangeKind uint8
+
+const (
+	ChangeBlock ChangeKind = iota + 1
+	ChangeColumn
+	ChangeReset
+)
+
+type Change struct {
+	Kind    ChangeKind
+	X, Y, Z int
+	State   int
+}
+
+type revisionedChange struct {
+	revision uint64
+	change   Change
+}
+
+const changeLogCapacity = 1024
+
 // World is safe for one goroutine writing what the server sends while others read.
 type World struct {
-	mu      sync.RWMutex
-	minY    int
-	columns map[[2]int]*level.Chunk
+	mu          sync.RWMutex
+	minY        int
+	columns     map[[2]int]*level.Chunk
+	revision    uint64
+	changes     []revisionedChange
+	nextChange  int
+	changeCount int
 }
 
 // New makes an empty world whose lowest block is at minY.
 func New(minY int) *World {
 	return &World{minY: minY, columns: make(map[[2]int]*level.Chunk)}
+}
+
+func (w *World) Revision() uint64 {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.revision
+}
+
+func (w *World) Changes(since uint64, dst []Change) (uint64, []Change, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	current := w.revision
+	if since == current {
+		return current, dst, true
+	}
+	if since > current || w.changeCount == 0 {
+		return current, dst[:0], false
+	}
+	oldest := (w.nextChange - w.changeCount + len(w.changes)) % len(w.changes)
+	first := w.changes[oldest].revision
+	if since < first-1 {
+		return current, dst[:0], false
+	}
+	offset := 0
+	if since >= first {
+		offset = int(since - first + 1)
+	}
+	for i := offset; i < w.changeCount; i++ {
+		dst = append(dst, w.changes[(oldest+i)%len(w.changes)].change)
+	}
+	return current, dst, true
+}
+
+func (w *World) recordChange(change Change) {
+	w.revision++
+	if len(w.changes) == 0 {
+		w.changes = make([]revisionedChange, changeLogCapacity)
+	}
+	w.changes[w.nextChange] = revisionedChange{revision: w.revision, change: change}
+	w.nextChange = (w.nextChange + 1) % len(w.changes)
+	if w.changeCount < len(w.changes) {
+		w.changeCount++
+	}
 }
 
 // SetColumn stores a chunk column. x and z count chunks, not blocks. The World owns c from then on.
@@ -28,13 +96,18 @@ func (w *World) SetColumn(x, z int, c *level.Chunk) {
 		w.columns = make(map[[2]int]*level.Chunk)
 	}
 	w.columns[[2]int{x, z}] = c
+	w.recordChange(Change{Kind: ChangeColumn, X: x, Z: z})
 }
 
 // DropColumn forgets a column. Dropping one that is not there does nothing.
 func (w *World) DropColumn(x, z int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	delete(w.columns, [2]int{x, z})
+	key := [2]int{x, z}
+	if _, ok := w.columns[key]; ok {
+		delete(w.columns, key)
+		w.recordChange(Change{Kind: ChangeColumn, X: x, Z: z})
+	}
 }
 
 // Clear forgets every column and sets a new lowest block, for a respawn or a change of dimension.
@@ -43,6 +116,7 @@ func (w *World) Clear(minY int) {
 	defer w.mu.Unlock()
 	w.minY = minY
 	w.columns = make(map[[2]int]*level.Chunk)
+	w.recordChange(Change{Kind: ChangeReset})
 }
 
 // SetState changes one block. It does nothing where no column is loaded or y is outside it.
@@ -53,7 +127,11 @@ func (w *World) SetState(x, y, z, state int) {
 	if !loaded || !inside || section == nil || section.States == nil {
 		return
 	}
+	if int(section.GetBlock(index)) == state {
+		return
+	}
 	section.SetBlock(index, level.BlocksState(state))
+	w.recordChange(Change{Kind: ChangeBlock, X: x, Y: y, Z: z, State: state})
 }
 
 // State gives the block state number at a block position. ok is false where no column is loaded.

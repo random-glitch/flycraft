@@ -44,6 +44,21 @@ punishment learning could do.
 
 The memory signal is clear, but legs and mouth barely notice. The plan adds a link for this and discloses it.
 
+## A strong smell never switches off
+
+2027-01-02, Go brain with the card's integer rules and learning wiring, 4 seeds each. Smell DC2 for 0.3 s, then 1.2 s
+with no input at all. Whole-brain spikes per 50 ms:
+
+| Smell strength | While on | 1.2 s after it stops |
+|---|---|---|
+| 10, 25, 50 Hz | 65-2,300 | 0 on every seed |
+| 100 Hz | 2,875-21,663 | 0 on two seeds, about 26,500 on the other two |
+| 150 Hz | 15,079-22,866 | about 26,500 on every seed |
+
+Above some strength the memory cells keep each other firing, and nothing we tried in the run stops it. Targets, looming,
+sugar and walking all settle to zero. A fly living one long life would be stuck this way, so smells need a proven
+upper limit. Several smells at once are not tested yet.
+
 ## Limits
 One shuffle only. Short runs. Floating point, not the card's integer maths. Repeat in the Go twin with more seeds.
 
